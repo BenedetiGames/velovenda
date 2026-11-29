@@ -1,5 +1,7 @@
 # VeloVenda v1 — como colocar no ar
 
+**No ar:** https://benedetigames.github.io/velovenda/ · **Demonstração:** https://benedetigames.github.io/velovenda/?demo
+
 São 3 arquivos:
 
 - `index.html`: o app inteiro, num arquivo só.
