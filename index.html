@@ -132,7 +132,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;min-width:860px}
 .vlist{display:none;flex-direction:column}
 
 /* ---------- clientes / ficha ---------- */
-.search{position:relative;flex:1 1 260px;max-width:420px}
+.search{position:relative;flex:0 1 340px;min-width:200px}
 .search input{padding-left:38px}
 .search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--soft)}
 .cli-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
@@ -140,7 +140,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;min-width:860px}
 .cli:hover{border-color:#93C5FD}
 .ficha-head{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 .ficha-head h1{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
 .tabs button{border:0;background:none;padding:12px 14px;font-weight:600;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
 .tabs button.on{color:var(--blue-d);border-bottom-color:var(--blue)}
 .tabs button:disabled{opacity:.45;cursor:default}
@@ -188,6 +189,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;min-width:860px}
   .bottomnav a.on{color:var(--blue-d);font-weight:600}
   .bottomnav .fab{flex:0 0 56px;height:56px;border-radius:50%;background:var(--blue);color:#fff;margin-top:-26px;box-shadow:0 6px 16px rgba(37,99,235,.35);border:0;display:flex;align-items:center;justify-content:center;cursor:pointer}
   .head-new{display:none!important}
+  .search{flex:1 1 100%}
   .ficha-head h1{flex:1 1 calc(100% - 60px)}
   .tbl-wrap.vt{display:none}
   .vlist{display:flex}
