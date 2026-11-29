@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
 :root{
   --navy:#0F1B2D; --navy2:#16243A; --navy3:#1E2E48;
@@ -155,6 +156,17 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;min-width:860px}
 .stepper button.done span{background:var(--blue);color:#fff}
 .com-box{background:var(--blue-ll);border:1px solid var(--blue-l);border-radius:12px;padding:14px 16px;display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline}
 .com-box .tot{font-size:20px;font-weight:700;color:var(--blue-d)}
+.up-row{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.up-btn{cursor:pointer}.up-btn.disabled{opacity:.55;pointer-events:none}
+.sending{background:var(--blue-ll);color:var(--blue-d);border-radius:10px;padding:10px 12px;font-weight:600;font-size:13px}
+.arq-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.arq{border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;background:#fff;min-width:0}
+.arq-thumb{height:130px;background:#F8FAFC;display:flex;align-items:center;justify-content:center;color:var(--soft);font-weight:700;border-bottom:1px solid var(--line2);position:relative}
+.arq-thumb img{width:100%;height:100%;object-fit:cover}
+.arq-info{padding:10px 12px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.arq-nome{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.arq-acts{display:flex;gap:8px;padding:0 12px 12px;margin-top:auto}
+.arq.sumiu .arq-thumb::after{content:'Não encontrado no Drive';position:absolute;bottom:8px;font-size:12px;color:var(--warn)}
 .soon{border:1px dashed #CBD5E1;border-radius:12px;padding:28px;text-align:center;color:var(--muted);display:flex;flex-direction:column;gap:8px;align-items:center}
 
 /* ---------- modal / toast / login ---------- */
@@ -190,6 +202,10 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;min-width:860px}
   .bottomnav .fab{flex:0 0 56px;height:56px;border-radius:50%;background:var(--blue);color:#fff;margin-top:-26px;box-shadow:0 6px 16px rgba(37,99,235,.35);border:0;display:flex;align-items:center;justify-content:center;cursor:pointer}
   .head-new{display:none!important}
   .search{flex:1 1 100%}
+  .up-btn{flex:1 1 calc(50% - 6px)}
+  #toast{bottom:calc(84px + env(safe-area-inset-bottom))}
+  .arq-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .arq-thumb{height:110px}
   .ficha-head h1{flex:1 1 calc(100% - 60px)}
   .tbl-wrap.vt{display:none}
   .vlist{display:flex}
@@ -221,6 +237,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;min-width:860px}
 const CONFIG = {
   SUPABASE_URL: 'https://kmexaogtgixhvsjolzdm.supabase.co',       // ex.: 'https://abcdefgh.supabase.co'
   SUPABASE_ANON_KEY: 'sb_publishable_ccgAtEW794CEoDB0C7sXYg_VfrgRiby',  // a chave "anon public" (pode ficar no navegador)
+  GOOGLE_CLIENT_ID: '678786856956-513n1f2jkf9g6vefrh27dbk2m50kklju.apps.googleusercontent.com',   // ID do cliente OAuth (Google Cloud) — para guardar documentos no Drive
 };
 /* =====================================================================
    VeloVenda v1 — núcleo: utilitários, comissão e camada de dados
@@ -305,9 +322,10 @@ function carroNome(v) { return [v.marca, v.modelo, v.versao].filter(Boolean).joi
 const COL_VENDA = ['cliente_id', 'data_venda', 'carro_tipo', 'marca', 'modelo', 'versao', 'cor', 'ano', 'chassi', 'placa', 'valor',
   'acess_comprou', 'acess_descricao', 'acess_valor', 'doc_status', 'entrega_prevista', 'etapa', 'com_carro', 'com_acess', 'com_doc',
   'troca_tem', 'troca_veiculo', 'troca_ano', 'troca_placa', 'troca_chassi', 'troca_km', 'troca_valor', 'troca_situacao', 'troca_obs', 'observacoes'];
-const COL_CLIENTE = ['nome', 'cpf', 'telefone', 'email', 'nascimento', 'endereco', 'origem', 'observacoes'];
+const COL_CLIENTE = ['nome', 'cpf', 'telefone', 'email', 'nascimento', 'endereco', 'origem', 'observacoes', 'drive_pasta_id'];
+const COL_ARQ = ['cliente_id', 'venda_id', 'drive_id', 'nome', 'categoria', 'mime', 'tamanho'];
 const COL_ATEND = ['cliente_id', 'data', 'interesse', 'status', 'motivo_perda', 'recontato_em', 'nota'];
-const COL_PERFIL = ['nome', 'loja', 'telefone', 'com_carro_tipo', 'com_carro_valor', 'onboarding_ok'];
+const COL_PERFIL = ['nome', 'loja', 'telefone', 'com_carro_tipo', 'com_carro_valor', 'onboarding_ok', 'drive_pasta_id'];
 function pick(obj, cols) { const o = {}; cols.forEach((c) => { if (obj[c] !== undefined) o[c] = obj[c] === '' ? null : obj[c]; }); return o; }
 
 /* ---------- Supabase ---------- */
@@ -384,6 +402,14 @@ const SupaDB = {
       : this.q(this.sb.from('vendas').insert(row).select(sel).single());
   },
   async delVenda(id) { await this.q(this.sb.from('vendas').delete().eq('id', id)); },
+
+  async arquivos(f = {}) {
+    let q = this.sb.from('arquivos').select('*');
+    if (f.clienteId) q = q.eq('cliente_id', f.clienteId);
+    return this.q(q.order('criado_em', { ascending: false }).range(0, 4999));
+  },
+  async saveArquivo(a) { return this.q(this.sb.from('arquivos').insert(pick(a, COL_ARQ)).select('*').single()); },
+  async delArquivo(id) { await this.q(this.sb.from('arquivos').delete().eq('id', id)); },
 };
 
 /* ---------- Modo demonstração (dados fictícios no navegador) ---------- */
@@ -395,6 +421,7 @@ const DemoDB = {
   init() {
     try { this.s = JSON.parse(localStorage.getItem(this.KEY)); } catch (e) { this.s = null; }
     if (!this.s || !this.s.perfil) this.s = demoSeed();
+    if (!this.s.arquivos) this.s.arquivos = [];
     this.save();
   },
   save() { try { localStorage.setItem(this.KEY, JSON.stringify(this.s)); } catch (e) { /* sem armazenamento: segue em memória */ } },
@@ -423,6 +450,7 @@ const DemoDB = {
     this.s.clientes = this.s.clientes.filter((x) => x.id !== id);
     this.s.vendas = this.s.vendas.filter((x) => x.cliente_id !== id);
     this.s.atendimentos = this.s.atendimentos.filter((x) => x.cliente_id !== id);
+    this.s.arquivos = (this.s.arquivos || []).filter((x) => x.cliente_id !== id);
     this.save();
   },
   async atendimentos(f = {}) {
@@ -453,6 +481,11 @@ const DemoDB = {
     this.save(); return { ...o, cliente: this._cli(o.cliente_id) };
   },
   async delVenda(id) { this.s.vendas = this.s.vendas.filter((x) => x.id !== id); this.save(); },
+  async arquivos(f = {}) {
+    return this.s.arquivos.filter((a) => !f.clienteId || a.cliente_id === f.clienteId).sort((a, b) => String(b.criado_em).localeCompare(String(a.criado_em))).map((a) => ({ ...a }));
+  },
+  async saveArquivo(a) { const o = { id: novoId(), criado_em: new Date().toISOString(), ...pick(a, COL_ARQ) }; this.s.arquivos.push(o); this.save(); return { ...o }; },
+  async delArquivo(id) { this.s.arquivos = this.s.arquivos.filter((x) => x.id !== id); this.save(); },
 };
 
 /* ---------- dados fictícios do modo demonstração ---------- */
@@ -462,7 +495,7 @@ function demoSeed() {
   const pickR = (arr) => arr[Math.floor(rnd() * arr.length)];
   const perfil = { id: 'demo', nome: 'Carlos Mendes', loja: 'Concessionária Exemplo', telefone: '(19) 99999-0000',
     com_carro_tipo: 'percentual', com_carro_valor: 0.4, onboarding_ok: true };
-  const s = { perfil, clientes: [], atendimentos: [], vendas: [] };
+  const s = { perfil, clientes: [], atendimentos: [], vendas: [], arquivos: [] };
   const hojeIso = hoje();
   const ym = hojeIso.slice(0, 7);
   const diaHoje = Number(hojeIso.slice(8, 10));
@@ -542,6 +575,126 @@ function demoSeed() {
 }
 
 /* =====================================================================
+   Google Drive do vendedor (escopo drive.file: o app só enxerga os
+   arquivos e pastas que ele mesmo criou)
+   ===================================================================== */
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const DRIVE_API = 'https://www.googleapis.com/drive/v3/files';
+const DRIVE_UP = 'https://www.googleapis.com/upload/drive/v3/files';
+const DRIVE_MAX = 5 * 1024 * 1024; // 5 MB por arquivo (depois da compressão)
+const CATEGORIAS = ['CNH', 'RG / CPF', 'Comprovante de endereço', 'CRLV da troca', 'Contrato / pedido', 'Nota fiscal', 'Foto do carro', 'Outro'];
+
+const Drive = {
+  token: null,
+  exp: 0,
+  thumbs: new Map(),
+  habilitado() {
+    if (!CONFIG.GOOGLE_CLIENT_ID) return false;
+    return DB !== DemoDB || new URLSearchParams(location.search).has('drivetest');
+  },
+  carregado() { return !!(window.google && google.accounts && google.accounts.oauth2); },
+  conectado() { return !!this.token && Date.now() < this.exp - 60000; },
+  init() {
+    try { const t = JSON.parse(sessionStorage.getItem('vv_drive') || 'null'); if (t && t.exp > Date.now()) { this.token = t.token; this.exp = t.exp; } } catch (e) { /* sem sessionStorage */ }
+  },
+  conectar() {
+    return new Promise((resolve, reject) => {
+      if (!this.carregado()) { reject(new Error('O login do Google ainda está carregando. Tente de novo em alguns segundos.')); return; }
+      const client = google.accounts.oauth2.initTokenClient({
+        client_id: CONFIG.GOOGLE_CLIENT_ID,
+        scope: DRIVE_SCOPE,
+        hint: (S.user && S.user.email) || undefined,
+        prompt: '',
+        callback: (r) => {
+          if (!r || r.error) { reject(new Error((r && (r.error_description || r.error)) || 'O Google não liberou o acesso.')); return; }
+          if (google.accounts.oauth2.hasGrantedAllScopes && !google.accounts.oauth2.hasGrantedAllScopes(r, DRIVE_SCOPE)) { reject(new Error('Sem a permissão do Google Drive não dá pra guardar os documentos.')); return; }
+          this.token = r.access_token;
+          this.exp = Date.now() + (Number(r.expires_in) || 3600) * 1000;
+          try { sessionStorage.setItem('vv_drive', JSON.stringify({ token: this.token, exp: this.exp })); } catch (e) { /* ok */ }
+          resolve();
+        },
+        error_callback: (e) => reject(new Error(e && e.type === 'popup_closed' ? 'A janela do Google foi fechada antes de terminar.'
+          : e && e.type === 'popup_failed_to_open' ? 'O navegador bloqueou a janela do Google. Libere pop-ups para este site e tente de novo.'
+          : 'Não foi possível conectar ao Google Drive.')),
+      });
+      client.requestAccessToken();
+    });
+  },
+  desconectar() {
+    if (this.token && this.carregado() && google.accounts.oauth2.revoke) { try { google.accounts.oauth2.revoke(this.token, () => {}); } catch (e) { /* ok */ } }
+    this.limpar();
+  },
+  limpar() {
+    this.token = null; this.exp = 0;
+    this.thumbs.forEach((u) => URL.revokeObjectURL(u)); this.thumbs.clear();
+    try { sessionStorage.removeItem('vv_drive'); } catch (e) { /* ok */ }
+  },
+  async api(url, opts = {}, como = 'json') {
+    if (!this.conectado()) throw Object.assign(new Error('Conecte o Google Drive para continuar.'), { code: 401 });
+    const r = await fetch(url, { ...opts, headers: { Authorization: 'Bearer ' + this.token, ...(opts.headers || {}) } });
+    if (r.status === 401) { this.limpar(); throw Object.assign(new Error('A conexão com o Google Drive expirou. Clique em “Conectar Google Drive” de novo.'), { code: 401 }); }
+    if (!r.ok) {
+      let m = ''; try { const j = await r.json(); m = j.error && j.error.message; } catch (e) { /* sem corpo */ }
+      throw Object.assign(new Error(m || `Erro do Google Drive (${r.status})`), { code: r.status });
+    }
+    if (r.status === 204) return null;
+    return como === 'blob' ? r.blob() : r.json();
+  },
+  async existe(id) {
+    if (!id) return false;
+    try { const f = await this.api(`${DRIVE_API}/${encodeURIComponent(id)}?fields=id,trashed`); return !!f && !f.trashed; }
+    catch (e) { if (e.code === 404 || e.code === 403) return false; throw e; }
+  },
+  async criarPasta(nome, pai) {
+    return this.api(`${DRIVE_API}?fields=id,name`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: nome, mimeType: 'application/vnd.google-apps.folder', ...(pai ? { parents: [pai] } : {}) }),
+    });
+  },
+  async renomear(id, nome) {
+    return this.api(`${DRIVE_API}/${encodeURIComponent(id)}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nome }) });
+  },
+  async enviar(blob, nome, pasta) {
+    const form = new FormData();
+    form.append('metadata', new Blob([JSON.stringify({ name: nome, parents: [pasta] })], { type: 'application/json' }));
+    form.append('file', blob, nome);
+    return this.api(`${DRIVE_UP}?uploadType=multipart&fields=id,name,mimeType,size`, { method: 'POST', body: form });
+  },
+  async lixeira(id) {
+    try { await this.api(`${DRIVE_API}/${encodeURIComponent(id)}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) }); }
+    catch (e) { if (e.code !== 404) throw e; }
+  },
+  async miniatura(id) {
+    if (this.thumbs.has(id)) return this.thumbs.get(id);
+    const b = await this.api(`${DRIVE_API}/${encodeURIComponent(id)}?alt=media`, {}, 'blob');
+    const u = URL.createObjectURL(b); this.thumbs.set(id, u); return u;
+  },
+  link: (id) => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`,
+  linkPasta: (id) => `https://drive.google.com/drive/folders/${encodeURIComponent(id)}`,
+};
+
+function nomePasta(nome) { return String(nome || 'Cliente').replace(/[\\/]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 100) || 'Cliente'; }
+function nomeArquivo(cat, cliente, tipo, original) {
+  const ext = tipo === 'image/jpeg' ? 'jpg' : tipo === 'image/png' ? 'png' : tipo === 'application/pdf' ? 'pdf'
+    : ((String(original || '').match(/\.([a-z0-9]{2,5})$/i) || [])[1] || 'arquivo').toLowerCase();
+  return `${cat || 'Documento'} - ${nomePasta(cliente)} - ${dataBR(hoje()).replace(/\//g, '-')}.${ext}`;
+}
+// fotos de celular: reduz para no máximo 1600 px e JPEG 82% (fica ~300 KB)
+async function comprimirImagem(file, max = 1600, q = 0.82) {
+  if (!/^image\/(jpe?g|png|webp)$/i.test(file.type || '')) return file;
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(bmp, 0, 0, w, h);
+    const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', q));
+    return blob && blob.size < file.size ? blob : file;
+  } catch (e) { return file; }
+}
+const tamanhoTxt = (n) => (n >= 1048576 ? (n / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+
+/* =====================================================================
    VeloVenda v1 — telas e navegação
    ===================================================================== */
 const USE_DEMO = !(CONFIG.SUPABASE_URL && CONFIG.SUPABASE_ANON_KEY) || new URLSearchParams(location.search).has('demo');
@@ -563,6 +716,8 @@ const I = {
   wa: `<svg ${SV}><path d="M21 12a9 9 0 0 1-13.5 7.8L3 21l1.2-4.4A9 9 0 1 1 21 12z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 1c-1-.5-1.5-1-2-2l1-1-1-2L9 9.5z"/></svg>`,
   cal: `<svg ${SV}><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>`,
   x: `<svg ${SV}><path d="M18 6 6 18M6 6l12 12"/></svg>`,
+  camera: `<svg ${SV}><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>`,
+  clip: `<svg ${SV}><path d="M21 11.5 12.5 20a5 5 0 0 1-7-7L14 4.5a3.5 3.5 0 0 1 5 5L10.5 18a2 2 0 0 1-3-3L15 7.5"/></svg>`,
   pasta: `<svg ${SV}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
   google: `<svg viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`,
 };
@@ -582,6 +737,7 @@ function go(hash) { if (location.hash === hash) route(); else location.hash = ha
 async function boot() {
   if (DB === SupaDB && !window.supabase) { $('#app').innerHTML = '<div class="login"><div class="login-box"><h2>Sem conexão</h2><p class="muted">Não consegui carregar o sistema. Confira a internet e recarregue a página.</p></div></div>'; return; }
   DB.init();
+  Drive.init();
   DB.onAuth((ev) => {
     if (ev === 'SIGNED_IN' && !S.user) start();
     if (ev === 'SIGNED_OUT') { S.user = null; renderLogin(); }
@@ -828,14 +984,14 @@ async function viewFicha(el, id, aba, vendaId) {
   const tk = ++S.tk;
   aba = ABAS.some(([k]) => k === aba) ? aba : 'cliente';
   if (id === 'novo') {
-    S.fv = { cliente: null, cli: { nome: '', telefone: '', origem: '' }, vendas: [], atends: [], aba: 'cliente', vendaSel: null, draft: null };
+    S.fv = { cliente: null, cli: { nome: '', telefone: '', origem: '' }, vendas: [], atends: [], arqs: [], arqCat: CATEGORIAS[0], aba: 'cliente', vendaSel: null, draft: null };
     renderFicha(); return;
   }
   el.innerHTML = loadingHtml;
-  const [c, vendas, atends] = await Promise.all([DB.cliente(id), DB.vendas({ clienteId: id }), DB.atendimentos({ clienteId: id })]);
+  const [c, vendas, atends, arqs] = await Promise.all([DB.cliente(id), DB.vendas({ clienteId: id }), DB.atendimentos({ clienteId: id }), DB.arquivos({ clienteId: id }).catch(() => [])]);
   if (tk !== S.tk) return;
   if (!c) { el.innerHTML = '<div class="card"><div class="empty">Cliente não encontrado. <a href="#/clientes">Voltar para clientes</a></div></div>'; return; }
-  S.fv = { cliente: c, cli: { ...c }, vendas, atends, aba, vendaSel: null, draft: null };
+  S.fv = { cliente: c, cli: { ...c }, vendas, atends, arqs, arqCat: CATEGORIAS[0], aba, vendaSel: null, draft: null };
   selVenda(vendaId === 'nova' ? 'nova' : (vendas.some((v) => v.id === vendaId) ? vendaId : (vendas[0] && vendas[0].id)));
   renderFicha();
 }
@@ -855,7 +1011,7 @@ function renderFicha() {
     <h1>${c ? esc(c.nome) : 'Novo cliente'}</h1>
     ${c ? `${waBtn(c.telefone, c.nome)}<button class="btn btn-ghost" data-act="novoAtCli">${ic('plus', 16)}Atendimento</button>` : ''}
   </div>
-  <div class="tabs" role="tablist">${ABAS.map(([k, t]) => `<button role="tab" aria-selected="${f.aba === k}" class="${f.aba === k ? 'on' : ''}" data-act="aba" data-aba="${k}" ${!c && k !== 'cliente' ? 'disabled' : ''}>${t}${k === 'carro' && f.vendas.length ? ` (${f.vendas.length})` : ''}</button>`).join('')}</div>
+  <div class="tabs" role="tablist">${ABAS.map(([k, t]) => `<button role="tab" aria-selected="${f.aba === k}" class="${f.aba === k ? 'on' : ''}" data-act="aba" data-aba="${k}" ${!c && k !== 'cliente' ? 'disabled' : ''}>${t}${k === 'carro' && f.vendas.length ? ` (${f.vendas.length})` : ''}${k === 'arquivos' && (f.arqs || []).length ? ` (${f.arqs.length})` : ''}</button>`).join('')}</div>
   <div id="aba"></div>`;
   renderAba();
 }
@@ -863,6 +1019,7 @@ function renderAba() {
   const f = S.fv, box = $('#aba'); if (!box) return;
   if (f.cliente) history.replaceState(null, '', fichaHash());
   box.innerHTML = { cliente: abaCliente, carro: abaCarro, troca: abaTroca, arquivos: abaArquivos }[f.aba]();
+  if (f.aba === 'arquivos') carregarMiniaturas();
 }
 const fld = (label, f, val, attrs = '', cls = '') => `<div class="field ${cls}"><label for="f-${f}">${label}</label><input class="input" id="f-${f}" data-f="${f}" value="${esc(val ?? '')}" ${attrs}></div>`;
 const moneyFld = (label, f, val, cls = '') => fld(label, f, moneyIn(val), 'data-type="money" inputmode="decimal" placeholder="0,00"', cls);
@@ -965,8 +1122,94 @@ function abaTroca() {
   </div>`;
 }
 function abaArquivos() {
-  return `<div class="card"><div class="soon">${ic('pasta', 30)}<b>Em breve: documentos do cliente</b>
-    <span>Fotos da CNH, comprovantes e CRLV da troca, tiradas pela câmera do celular e guardadas no <b>seu</b> Google Drive, numa pasta com o nome do cliente.</span></div></div>`;
+  const f = S.fv, c = f.cliente;
+  if (!Drive.habilitado()) {
+    return `<div class="card"><div class="soon">${ic('pasta', 30)}<b>Documentos no Google Drive</b>
+      <span>${DB === DemoDB ? 'No modo demonstração o envio de documentos fica desligado. Na sua conta, as fotos e os PDFs vão para o seu Google Drive, numa pasta com o nome do cliente.' : 'O envio de documentos não está configurado nesta instalação.'}</span></div></div>`;
+  }
+  const con = Drive.conectado(), env = f.enviando, arqs = f.arqs || [];
+  const dis = env ? 'disabled' : '';
+  return `
+  <div class="card">
+    <div class="card-head" style="flex-wrap:wrap;align-items:flex-start"><div><h2>Documentos</h2>
+      <div class="small muted" style="margin-top:4px">Ficam no <b>seu</b> Google Drive, na pasta VeloVenda › ${esc(nomePasta(c.nome))}.</div></div>
+      ${c.drive_pasta_id ? `<a class="btn btn-ghost btn-sm" href="${esc(Drive.linkPasta(c.drive_pasta_id))}" target="_blank" rel="noopener">${ic('pasta', 16)}Abrir pasta no Drive</a>` : ''}</div>
+    ${con ? `
+      <div class="up-row">
+        <div class="field" style="flex:1 1 220px"><label for="arq-cat">Tipo de documento</label>
+          <select class="input" id="arq-cat" data-change="arqCat" ${dis}>${CATEGORIAS.map((k) => `<option ${f.arqCat === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></div>
+        <label class="btn btn-primary up-btn ${dis}">${ic('camera', 18)}Tirar foto<input type="file" accept="image/*" capture="environment" data-upload hidden ${dis}></label>
+        <label class="btn btn-ghost up-btn ${dis}">${ic('clip', 18)}Escolher arquivo<input type="file" accept="image/*,application/pdf" multiple data-upload hidden ${dis}></label>
+      </div>
+      ${env ? `<div class="sending">Enviando ${env.length} arquivo${env.length > 1 ? 's' : ''} para o seu Google Drive…</div>` : ''}
+      <div class="small muted">As fotos são reduzidas automaticamente antes de enviar. PDF até 5 MB.</div>`
+    : `<div class="soon" style="padding:20px">${ic('pasta', 28)}<b>Conecte o seu Google Drive</b>
+        <span>Na primeira vez o Google pede sua autorização. O VeloVenda só enxerga os arquivos que ele mesmo criar; o resto do seu Drive continua privado.</span>
+        <button class="btn btn-primary" data-act="driveConectar">${ic('google', 18)}Conectar Google Drive</button></div>`}
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>Arquivos do cliente</h2><span class="small muted">${arqs.length}</span></div>
+    ${arqs.length ? `<div class="arq-grid">${arqs.map((a) => `
+      <div class="arq" data-arq="${esc(a.id)}">
+        <div class="arq-thumb">${/^image\//.test(a.mime || '') ? `<img alt="" data-thumb="${esc(a.drive_id)}" hidden>` : ''}<span class="arq-ic">${String(a.mime || '').includes('pdf') ? 'PDF' : ic('pasta', 26)}</span></div>
+        <div class="arq-info"><span class="chip e2" style="align-self:flex-start">${esc(a.categoria || 'Documento')}</span>
+          <div class="small bold arq-nome" title="${esc(a.nome)}">${esc(a.nome)}</div>
+          <div class="small muted">${dataBR(a.criado_em)}${a.tamanho ? ' · ' + tamanhoTxt(a.tamanho) : ''}</div></div>
+        <div class="arq-acts"><a class="btn btn-soft btn-sm" href="${esc(Drive.link(a.drive_id))}" target="_blank" rel="noopener">Abrir</a>
+          <button class="btn btn-danger btn-sm" data-act="delArq" data-id="${esc(a.id)}">Excluir</button></div>
+      </div>`).join('')}</div>`
+    : `<div class="empty">Nenhum documento ainda.${con ? ' Escolha o tipo e tire a foto ou envie o arquivo.' : ''}</div>`}
+  </div>`;
+}
+async function carregarMiniaturas() {
+  if (!Drive.conectado()) return;
+  for (const img of $$('img[data-thumb]')) {
+    try { img.src = await Drive.miniatura(img.dataset.thumb); img.hidden = false; if (img.nextElementSibling) img.nextElementSibling.hidden = true; }
+    catch (e) {
+      if (e.code === 404) { const card = img.closest('.arq'); if (card) card.classList.add('sumiu'); }
+      if (e.code === 401) { renderAba(); break; }
+    }
+  }
+}
+// pasta do cliente no Drive (cria "VeloVenda" e a pasta do cliente na primeira vez)
+async function pastaDoCliente() {
+  const f = S.fv;
+  let id = f.cliente.drive_pasta_id;
+  if (id && await Drive.existe(id)) return id;
+  let raiz = S.perfil.drive_pasta_id;
+  if (!(raiz && await Drive.existe(raiz))) {
+    raiz = (await Drive.criarPasta('VeloVenda')).id;
+    S.perfil = await DB.savePerfil({ drive_pasta_id: raiz });
+  }
+  id = (await Drive.criarPasta(nomePasta(f.cliente.nome), raiz)).id;
+  await DB.saveCliente({ id: f.cliente.id, drive_pasta_id: id });
+  f.cliente.drive_pasta_id = id; f.cli.drive_pasta_id = id;
+  return id;
+}
+async function enviarArquivos(files) {
+  const f = S.fv, lista = [...(files || [])];
+  if (!f || !f.cliente || !lista.length) return;
+  if (!Drive.conectado()) { toast('A conexão com o Google Drive expirou. Conecte de novo.', true); renderAba(); return; }
+  f.enviando = lista.map((x) => x.name); renderAba();
+  let ok = 0;
+  try {
+    const pasta = await pastaDoCliente();
+    for (const file of lista) {
+      const blob = await comprimirImagem(file);
+      if (blob.size > DRIVE_MAX) { toast(`“${file.name}” passou de 5 MB. Envie uma versão menor.`, true); continue; }
+      const tipo = blob.type || file.type || 'application/octet-stream';
+      const nome = nomeArquivo(f.arqCat, f.cliente.nome, tipo, file.name);
+      const up = await Drive.enviar(blob, nome, pasta);
+      await DB.saveArquivo({ cliente_id: f.cliente.id, venda_id: f.vendaSel && f.vendaSel !== 'nova' ? f.vendaSel : null, drive_id: up.id, nome: up.name || nome, categoria: f.arqCat, mime: up.mimeType || tipo, tamanho: Number(up.size) || blob.size });
+      ok++;
+    }
+    if (ok) toast(ok > 1 ? `${ok} arquivos guardados no seu Drive` : 'Arquivo guardado no seu Drive');
+  } catch (e) { falha(e); }
+  finally {
+    f.enviando = null;
+    try { f.arqs = await DB.arquivos({ clienteId: f.cliente.id }); } catch (e) { /* mantém a lista */ }
+    if (S.fv === f && f.aba === 'arquivos') renderFicha();
+  }
 }
 
 async function salvarCliente() {
@@ -976,7 +1219,11 @@ async function salvarCliente() {
   const row = await DB.saveCliente({ ...c, nome: c.nome.trim(), id: S.fv.cliente ? S.fv.cliente.id : undefined });
   toast(novo ? 'Cliente cadastrado' : 'Cliente salvo');
   if (novo) go(`#/cliente/${row.id}/cliente`);
-  else { S.fv.cliente = row; S.fv.cli = { ...row }; renderFicha(); }
+  else {
+    const antes = S.fv.cliente.nome;
+    S.fv.cliente = row; S.fv.cli = { ...row }; renderFicha();
+    if (row.drive_pasta_id && row.nome !== antes && Drive.conectado()) Drive.renomear(row.drive_pasta_id, nomePasta(row.nome)).catch(() => {});
+  }
 }
 async function salvarVenda() {
   const f = S.fv, d = f.draft;
@@ -1156,6 +1403,11 @@ async function viewConfig(el) {
         <p class="small muted" style="margin:0">Cada vendedor só enxerga os próprios clientes e vendas. Baixe uma cópia quando quiser.</p>
         <div style="display:flex;flex-wrap:wrap;gap:10px"><button class="btn btn-ghost" data-act="exportJson">Baixar cópia completa</button><button class="btn btn-ghost" data-act="exportCsv">Vendas em planilha (CSV)</button></div>
       </div>
+      ${Drive.habilitado() ? `<div class="card"><h2>Google Drive</h2>
+        <p class="small muted" style="margin:0">Os documentos dos clientes ficam no seu próprio Drive, na pasta VeloVenda. O app só enxerga os arquivos que ele mesmo criou.</p>
+        <div class="rules"><div><span class="muted">Situação</span><b>${Drive.conectado() ? 'Conectado' : 'Não conectado'}</b></div></div>
+        <div style="display:flex;flex-wrap:wrap;gap:10px">${S.perfil.drive_pasta_id ? `<a class="btn btn-ghost" href="${esc(Drive.linkPasta(S.perfil.drive_pasta_id))}" target="_blank" rel="noopener">${ic('pasta', 16)}Abrir pasta VeloVenda</a>` : ''}
+          ${Drive.conectado() ? '<button class="btn btn-ghost" data-act="driveDesconectar">Desconectar</button>' : `<button class="btn btn-primary" data-act="driveConectar">${ic('google', 18)}Conectar Google Drive</button>`}</div></div>` : ''}
       <div class="card"><h2>Conta</h2>
         <div class="rules"><div><span class="muted">E-mail</span><b>${esc(S.user.email || '')}</b></div><div><span class="muted">Assinatura</span><b>${esc(stTxt)}</b></div></div>
         <div style="display:flex;flex-wrap:wrap;gap:10px">${DB === DemoDB ? '<button class="btn btn-ghost" data-act="resetDemo">Restaurar dados de exemplo</button>' : ''}<button class="btn btn-danger" data-act="logout">${ic('sair', 16)}Sair</button></div>
@@ -1182,11 +1434,11 @@ function baixar(nome, conteudo, tipo) {
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 async function exportar(tipo) {
-  const [clientes, atendimentos, vendas] = await Promise.all([DB.clientes(), DB.atendimentos(), DB.vendas()]);
+  const [clientes, atendimentos, vendas, arquivos] = await Promise.all([DB.clientes(), DB.atendimentos(), DB.vendas(), DB.arquivos().catch(() => [])]);
   const dia = hoje();
   if (tipo === 'json') {
     const limpa = (arr) => arr.map(({ cliente, ...r }) => r);
-    baixar(`velovenda-backup-${dia}.json`, JSON.stringify({ exportado_em: new Date().toISOString(), perfil: S.perfil, clientes, atendimentos: limpa(atendimentos), vendas: limpa(vendas) }, null, 2), 'application/json');
+    baixar(`velovenda-backup-${dia}.json`, JSON.stringify({ exportado_em: new Date().toISOString(), perfil: S.perfil, clientes, atendimentos: limpa(atendimentos), vendas: limpa(vendas), arquivos }, null, 2), 'application/json');
     return;
   }
   const cols = [['Data', (v) => dataBR(v.data_venda)], ['Cliente', (v) => v.cliente && v.cliente.nome], ['Telefone', (v) => v.cliente && v.cliente.telefone], ['Tipo', (v) => v.carro_tipo], ['Marca', (v) => v.marca], ['Modelo', (v) => v.modelo], ['Versão', (v) => v.versao], ['Cor', (v) => v.cor], ['Ano', (v) => v.ano], ['Chassi', (v) => v.chassi], ['Placa', (v) => v.placa],
@@ -1218,7 +1470,20 @@ function confirmar(titulo, msg, ok = 'Excluir') {
 const FORMS = { cli: () => S.fv && S.fv.cli, venda: () => S.fv && S.fv.draft, perfil: () => S.cfg, at: () => M && M.d };
 const ACT = {
   login: async () => { try { await DB.login(); if (DB === DemoDB) await start(); } catch (e) { falha(e); } },
-  logout: async () => { await DB.logout(); S.user = null; location.hash = ''; renderLogin(); },
+  logout: async () => { Drive.limpar(); await DB.logout(); S.user = null; location.hash = ''; renderLogin(); },
+  driveConectar: async () => {
+    try { await Drive.conectar(); toast('Google Drive conectado'); } catch (e) { toast(e.message, true); }
+    if (S.fv && $('#aba')) renderAba(); else route();
+  },
+  driveDesconectar: () => { Drive.limpar(); toast('Google Drive desconectado desta sessão'); route(); },
+  delArq: async (b) => {
+    const a = (S.fv.arqs || []).find((x) => x.id === b.dataset.id); if (!a) return;
+    if (!Drive.conectado()) { toast('Conecte o Google Drive para excluir o documento.', true); return; }
+    if (!(await confirmar('Excluir documento?', `“${a.nome}” vai para a lixeira do seu Google Drive (dá para recuperar por 30 dias).`))) return;
+    closeModal();
+    await Drive.lixeira(a.drive_id); await DB.delArquivo(a.id);
+    S.fv.arqs = S.fv.arqs.filter((x) => x.id !== a.id); toast('Documento excluído'); renderFicha();
+  },
   resetDemo: async () => { if (await confirmar('Restaurar dados de exemplo?', 'Tudo o que você cadastrou na demonstração será apagado.', 'Restaurar')) { closeModal(); DemoDB.reset(); S.perfil = await DB.perfil(); renderShell(); route(); toast('Dados de exemplo restaurados'); } },
   mes: (b) => { S.mes = mesAdd(S.mes, Number(b.dataset.d)); route(); },
   novoAt: () => openAtend(),
@@ -1240,7 +1505,7 @@ const ACT = {
     else if (form === 'at') { renderModalAt(); }
   },
   salvarCliente: () => salvarCliente(),
-  delCliente: async () => { if (await confirmar('Excluir cliente?', 'As vendas e os atendimentos deste cliente também serão apagados. Não dá para desfazer.')) { closeModal(); await DB.delCliente(S.fv.cliente.id); toast('Cliente excluído'); go('#/clientes'); } },
+  delCliente: async () => { if (await confirmar('Excluir cliente?', 'As vendas, os atendimentos e a lista de documentos deste cliente serão apagados. Os arquivos continuam no seu Google Drive. Não dá para desfazer.')) { closeModal(); await DB.delCliente(S.fv.cliente.id); toast('Cliente excluído'); go('#/clientes'); } },
   salvarVenda: () => salvarVenda(),
   delVenda: async () => { if (await confirmar('Excluir venda?', 'Esta venda sai do painel e da comissão. Não dá para desfazer.')) { closeModal(); await DB.delVenda(S.fv.draft.id); toast('Venda excluída'); S.fv.vendas = await DB.vendas({ clienteId: S.fv.cliente.id }); selVenda(S.fv.vendas[0] && S.fv.vendas[0].id); renderFicha(); } },
   pickCli: (b) => { const c = M.clientes.find((x) => x.id === b.dataset.id); if (c) { M.picked = c; renderModalAt(); } },
@@ -1270,6 +1535,8 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.li[data-act]')) { e.preventDefault(); e.target.click(); }
 });
 document.addEventListener('change', (e) => {
+  if (e.target.matches('input[data-upload]')) { const files = [...e.target.files]; e.target.value = ''; enviarArquivos(files); return; }
+  if (e.target.dataset.change === 'arqCat') { if (S.fv) S.fv.arqCat = e.target.value; return; }
   if (e.target.dataset.change === 'mes') { S.mes = e.target.value; route(); return; }
   if (e.target.tagName === 'SELECT' && e.target.dataset.f) e.target.dispatchEvent(new Event('input', { bubbles: true }));
 });

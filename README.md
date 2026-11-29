@@ -5,7 +5,8 @@
 São 3 arquivos:
 
 - `index.html`: o app inteiro, num arquivo só.
-- `schema.sql`: a estrutura do banco, já com a segurança por vendedor.
+- `schema.sql`: a estrutura do banco, já com a segurança por vendedor (projeto novo).
+- `sql/002_arquivos.sql`: migração dos documentos no Google Drive (para quem já tinha rodado o schema antes).
 - `GUIA.md`: este passo a passo.
 
 > **Testar antes de configurar:** abra o `index.html` no navegador. Com a configuração em branco, ele entra no **modo demonstração**, com o vendedor fictício Carlos e 15 vendas no mês. Esses dados ficam salvos só naquele navegador.
@@ -92,7 +93,7 @@ Mesmo com o modo real configurado, a demonstração continua acessível em `…/
   - **Cliente:** dados pessoais e histórico de atendimentos.
   - **Carro comprado:** 0km ou seminovo, chassi, acessórios, documentação, entrega em 6 etapas e comissão calculada na hora. Aceita várias compras do mesmo cliente.
   - **Carro da troca.**
-  - **Arquivos:** ainda vazia, entra na próxima versão com o Google Drive.
+  - **Arquivos:** fotos e PDFs do cliente (CNH, comprovantes, CRLV da troca...) guardados no Google Drive do próprio vendedor, na pasta VeloVenda › nome do cliente. Foto pela câmera no celular, reduzida automaticamente antes de enviar.
 - **Atendimentos:**
   - Cadastro rápido, com o botão + no celular.
   - Status: em negociação, perdido (com motivo) ou vendeu.
@@ -105,7 +106,12 @@ Mesmo com o modo real configurado, a demonstração continua acessível em `…/
   - Recalcular a comissão do carro nas vendas do mês.
   - Exportar os dados (JSON e planilha CSV).
 
+## Documentos no Google Drive
+
+- No Google Cloud do projeto: **Google Drive API** ativada e escopo `drive.file` em Acesso a dados (não confidencial, sem verificação).
+- No `index.html`, `CONFIG.GOOGLE_CLIENT_ID` com o ID do cliente OAuth (o mesmo do login).
+- O app só enxerga os arquivos e pastas que ele mesmo criou no Drive do vendedor. No banco fica só a referência (nome, categoria, ID do arquivo).
+
 ## Próxima versão (sugestão)
 
-- Documentos do cliente no Google Drive do próprio vendedor (escopo `drive.file`).
 - Painel administrativo: assinaturas, cobrança e modo manutenção.
