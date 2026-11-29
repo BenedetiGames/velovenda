@@ -1,0 +1,109 @@
+# VeloVenda v1 — como colocar no ar
+
+São 3 arquivos:
+
+- `index.html`: o app inteiro, num arquivo só.
+- `schema.sql`: a estrutura do banco, já com a segurança por vendedor.
+- `GUIA.md`: este passo a passo.
+
+> **Testar antes de configurar:** abra o `index.html` no navegador. Com a configuração em branco, ele entra no **modo demonstração**, com o vendedor fictício Carlos e 15 vendas no mês. Esses dados ficam salvos só naquele navegador.
+
+---
+
+## 1. Criar o projeto no Supabase
+
+1. Em supabase.com, clique em **New project**.
+   - Nome: `velovenda`
+   - Região: **South America (São Paulo)**
+   - Plano: Free (dá conta da fase de teste)
+   - Anote a senha do banco.
+2. Vá em **SQL Editor → New query**, cole o conteúdo de `schema.sql` e clique em **Run**. Pode rodar de novo sem problema.
+3. Vá em **Project Settings → API** e copie:
+   - a **Project URL** (`https://xxxx.supabase.co`)
+   - a chave **anon public** ou **publishable**. Ela pode ficar no navegador; quem protege os dados é a segurança do banco (RLS).
+
+## 2. Login com Google
+
+**No Google Cloud** (console.cloud.google.com):
+
+1. Crie um projeto chamado `VeloVenda`.
+2. Abra **Google Auth Platform** e configure:
+   - **Branding:** nome do app (VeloVenda) e e-mail de suporte.
+   - **Audience:** External. Enquanto o app estiver em *Testing*, só entra quem estiver em **Test users**. Adicione o seu e-mail e o dos vendedores do teste.
+   - **Data Access:** só os escopos básicos `openid`, `email` e `profile`. Não precisa de nada sensível.
+3. Em **Clients → Create client**, escolha o tipo **Web application** e preencha:
+   - **Authorized JavaScript origins:** o endereço do site, sem caminho. Exemplo: `https://benedetigames.github.io`.
+   - **Authorized redirect URIs:** o callback do Supabase, `https://xxxx.supabase.co/auth/v1/callback`. Ele aparece pronto para copiar na tela do provedor Google, no Supabase.
+4. Copie o **Client ID** e o **Client Secret**.
+
+**No Supabase:**
+
+5. Vá em **Authentication → Providers → Google**, ative, cole o Client ID e o Client Secret e salve.
+6. Vá em **Authentication → URL Configuration** e preencha:
+   - **Site URL:** o endereço do app. Exemplo: `https://benedetigames.github.io/velovenda/`.
+   - **Redirect URLs:** o mesmo endereço.
+
+## 3. Configurar o app
+
+Abra o `index.html` num editor e preencha o bloco `CONFIG` no começo do script:
+
+```js
+const CONFIG = {
+  SUPABASE_URL: 'https://xxxx.supabase.co',
+  SUPABASE_ANON_KEY: 'sua-chave-anon-ou-publishable',
+};
+```
+
+## 4. Publicar
+
+**GitHub Pages**, junto com o Supabase, como no VeloDoc:
+
+1. Crie um repositório `velovenda`, suba o `index.html` e ative em **Settings → Pages → Deploy from branch → main**.
+2. O endereço fica `https://benedetigames.github.io/velovenda/`.
+3. No plano grátis do GitHub, o Pages exige repositório **público**, ou seja, o código fica visível. Os dados não ficam: estão protegidos no banco.
+
+Se quiser o código fechado, use uma hospedagem estática que aceite repositório privado ou upload direto, como Netlify ou Cloudflare Pages.
+
+Mesmo com o modo real configurado, a demonstração continua acessível em `…/velovenda/?demo`.
+
+## 5. Primeiro acesso
+
+1. Abra o endereço e clique em **Entrar com Google**.
+2. Na tela de boas-vindas, preencha nome, loja e a regra de comissão do carro.
+3. Cada vendedor que entrar ganha automaticamente o próprio perfil e uma assinatura **beta**. Um vendedor nunca enxerga os dados do outro.
+
+## Cuidados no plano Free do Supabase
+
+- **Sem backup automático:** use **Configurações → Baixar cópia completa** de vez em quando. O arquivo é um JSON com tudo.
+- **Pausa por falta de uso:** o projeto pausa depois de 1 semana sem uso. É só reativar no painel do Supabase.
+- **Lançamento pago:** quando lançar a versão paga, passe para o plano Pro, que tem backup diário e não pausa.
+
+## O que tem na v1
+
+- **Painel do mês:**
+  - atendimentos, vendas, conversão, valor vendido e ticket médio
+  - comissão estimada, separada em carro, acessórios e documentação
+  - documentação e acessórios (vendidas, perdidas e adesão)
+  - pendências de entrega e recontatos
+  - gráfico dos últimos 6 meses e tabela de vendas
+- **Clientes:** busca e ficha em abas.
+  - **Cliente:** dados pessoais e histórico de atendimentos.
+  - **Carro comprado:** 0km ou seminovo, chassi, acessórios, documentação, entrega em 6 etapas e comissão calculada na hora. Aceita várias compras do mesmo cliente.
+  - **Carro da troca.**
+  - **Arquivos:** ainda vazia, entra na próxima versão com o Google Drive.
+- **Atendimentos:**
+  - Cadastro rápido, com o botão + no celular.
+  - Status: em negociação, perdido (com motivo) ou vendeu.
+  - Lembrete de recontato com botão de WhatsApp.
+  - Quem não comprou fica salvo, com opção de lembrete para voltar a falar com o cliente.
+- **Comissão:**
+  - Carro: regra fixa nas Configurações, em % do valor ou valor fixo por venda.
+  - Acessórios e documentação: o vendedor digita a comissão em cada venda.
+- **Configurações:**
+  - Recalcular a comissão do carro nas vendas do mês.
+  - Exportar os dados (JSON e planilha CSV).
+
+## Próxima versão (sugestão)
+
+- Documentos do cliente no Google Drive do próprio vendedor (escopo `drive.file`).
+- Painel administrativo: assinaturas, cobrança e modo manutenção.
