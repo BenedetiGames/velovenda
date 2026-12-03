@@ -829,6 +829,8 @@ async function boot() {
   if (DB === SupaDB && !window.supabase) { $('#app').innerHTML = '<div class="login"><div class="login-box"><h2>Sem conexão</h2><p class="muted">Não consegui carregar o sistema. Confira a internet e recarregue a página.</p></div></div>'; return; }
   DB.init();
   Drive.init();
+  // voltou do checkout: confere a order já, mesmo sem login neste navegador (não precisa de login)
+  if (S.pg === 'ok' && S.pgOrder) DB.conferirPagamento(S.pgOrder).catch(() => {});
   DB.onAuth((ev) => {
     if (ev === 'SIGNED_IN' && !S.user) start();
     if (ev === 'SIGNED_OUT') { S.user = null; renderLogin(); }
