@@ -1,0 +1,69 @@
+// VeloVenda · recebe o aviso do Mercado Pago e libera o acesso.
+// Não confia no conteúdo do aviso: busca o pagamento na API do Mercado Pago
+// com o token da conta e só processa se estiver "approved". Processar o
+// mesmo pagamento de novo não duplica nada (mp_payment_id é único).
+// Segredos: MP_ACCESS_TOKEN (obrigatório) e MP_WEBHOOK_SECRET (opcional,
+// confere a assinatura x-signature quando o Mercado Pago a envia).
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+function chaveServico(): string {
+  try {
+    const k = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}').default;
+    if (k) return k;
+  } catch { /* segue para a chave antiga */ }
+  return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+}
+
+async function assinaturaValida(xSig: string, xReq: string | null, dataId: string, segredo: string) {
+  const partes: Record<string, string> = {};
+  for (const p of xSig.split(',')) { const [k, v] = p.split('='); if (k && v) partes[k.trim()] = v.trim(); }
+  if (!partes.ts || !partes.v1) return false;
+  let manifesto = dataId ? `id:${dataId.toLowerCase()};` : '';
+  if (xReq) manifesto += `request-id:${xReq};`;
+  manifesto += `ts:${partes.ts};`;
+  const chave = await crypto.subtle.importKey('raw', new TextEncoder().encode(segredo), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', chave, new TextEncoder().encode(manifesto)));
+  const hex = Array.from(sig, (b) => b.toString(16).padStart(2, '0')).join('');
+  return hex === partes.v1;
+}
+
+const MEIO: Record<string, string> = { bank_transfer: 'pix', credit_card: 'cartao', debit_card: 'debito', ticket: 'boleto', account_money: 'saldo MP' };
+const resp = (t: string, status = 200) => new Response(t, { status });
+
+Deno.serve(async (req) => {
+  const url = new URL(req.url);
+  const corpo = await req.json().catch(() => ({} as Record<string, any>));
+  const tipo = url.searchParams.get('type') ?? url.searchParams.get('topic') ?? corpo.type ?? corpo.topic;
+  const idQuery = url.searchParams.get('data.id') ?? url.searchParams.get('id');
+  const id = String(idQuery ?? corpo?.data?.id ?? '');
+  if (tipo !== 'payment' || !id) return resp('ignorado');
+
+  const segredo = Deno.env.get('MP_WEBHOOK_SECRET');
+  const xSig = req.headers.get('x-signature');
+  if (segredo && xSig && !(await assinaturaValida(xSig, req.headers.get('x-request-id'), idQuery ?? '', segredo))) {
+    console.warn('assinatura x-signature não confere', id);
+    return resp('assinatura inválida', 401);
+  }
+
+  const token = Deno.env.get('MP_ACCESS_TOKEN');
+  if (!token) return resp('sem MP_ACCESS_TOKEN', 500);
+  const r = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${token}` } });
+  if (r.status === 404) return resp('pagamento não encontrado');
+  if (!r.ok) return resp('erro ao consultar o Mercado Pago', 500);
+  const p = await r.json();
+  if (p.status !== 'approved') return resp('status ' + p.status);
+
+  const [vendedor, plano] = String(p.external_reference ?? '').split('|');
+  const valor = Number(p.transaction_amount);
+  if (!/^[0-9a-f-]{36}$/i.test(vendedor ?? '') || !['mensal', 'anual', '2anos'].includes(plano) || !(valor > 0)) {
+    console.warn('pagamento aprovado sem referência do VeloVenda', id, p.external_reference);
+    return resp('não é do VeloVenda');
+  }
+
+  const admin = createClient(Deno.env.get('SUPABASE_URL')!, chaveServico(), { auth: { persistSession: false, autoRefreshToken: false } });
+  const { error } = await admin.rpc('processar_pagamento', {
+    p_vendedor: vendedor, p_plano: plano, p_valor: valor, p_meio: MEIO[p.payment_type_id] ?? p.payment_type_id ?? null, p_mp_id: String(p.id),
+  });
+  if (error) { console.error('processar_pagamento', error); return resp('erro ao gravar', 500); }
+  return resp('ok');
+});

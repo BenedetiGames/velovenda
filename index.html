@@ -186,6 +186,36 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;min-width:860px}
 .btn-google:hover{background:var(--bg)}
 .loading{min-height:60vh;display:flex;align-items:center;justify-content:center;color:var(--muted)}
 
+/* ---------- assinatura, indicação e administração ---------- */
+.main-col{flex:1;min-width:0;display:flex;flex-direction:column}
+#assin-bar{padding:20px 32px 0;max-width:1320px}
+.abar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:12px 16px;border-radius:var(--r);font-size:13px}
+.abar.warn{background:var(--warn-bg);color:var(--warn-fg)}
+.abar.red{background:var(--red-bg);color:var(--red)}
+.notice{display:flex;flex-direction:column;gap:4px}
+.notice.ok{background:var(--ok-bg);border-color:var(--ok-bg);color:var(--ok-fg)}
+.notice.warn{background:var(--warn-bg);border-color:var(--warn-bg);color:var(--warn-fg)}
+.notice.red{background:var(--red-bg);border-color:var(--red-bg);color:var(--red)}
+.st-card{border-left:4px solid var(--line)}
+.st-card.ok{border-left-color:#16A34A}.st-card.warn{border-left-color:#D97706}.st-card.red{border-left-color:var(--red)}
+.st-card .k-label{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.planos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.plano{gap:8px}
+.plano .p-val{font-size:30px;font-weight:700;letter-spacing:-.02em}
+.plano .btn{margin-top:auto}
+.plano.dest{border:2px solid var(--blue)}
+.eco{color:var(--ok-fg)}
+.lrow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line2)}
+.lrow:first-child{border-top:0}
+.chip.c-ok{background:var(--ok-bg);color:var(--ok-fg)}
+.chip.c-warn{background:var(--warn-bg);color:var(--warn-fg)}
+.chip.c-red{background:var(--red-bg);color:var(--red)}
+.chip.c-blue{background:var(--blue-l);color:#1E40AF}
+.check{display:flex;gap:10px;align-items:flex-start;font-size:13px}
+.check input{margin-top:2px;width:16px;height:16px}
+table.tbl.adm{min-width:760px}
+.tbl.adm tbody tr{cursor:default}
+
 /* ---------- celular ---------- */
 @media (max-width:900px){
   .sidebar{display:none}
@@ -220,6 +250,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;min-width:860px}
   .card{padding:16px}
   .month{flex:1;justify-content:space-between}
   .head-actions{width:100%}
+  #assin-bar{padding:12px 16px 0}
+  .planos{grid-template-columns:minmax(0,1fr)}
 }
 
 </style>
@@ -357,7 +389,26 @@ const SupaDB = {
     return p;
   },
   async savePerfil(patch) { return this.q(this.sb.from('perfis').update(pick(patch, COL_PERFIL)).eq('id', this.user.id).select('*').single()); },
-  async assinatura() { return this.q(this.sb.from('assinaturas').select('*').eq('vendedor_id', this.user.id).maybeSingle()); },
+  // assinatura, preços e dados de afiliado (função minha_assinatura no banco)
+  async assinatura() { return this.q(this.sb.rpc('minha_assinatura')); },
+  async registrarIndicacao(codigo) { return this.q(this.sb.rpc('registrar_indicacao', { p_codigo: codigo })); },
+  async indicacoes() { return this.q(this.sb.rpc('minhas_indicacoes')); },
+  async salvarPix(pix) { return this.q(this.sb.rpc('salvar_pix', { p_pix: pix })); },
+  async meusPagamentos() { return this.q(this.sb.from('pagamentos').select('plano,valor,meio,criado_em,acesso_ate').order('criado_em', { ascending: false }).limit(24)); },
+  async criarPagamento(plano) {
+    const { data, error } = await this.sb.functions.invoke('pagamento-criar', { body: { plano } });
+    if (error) {
+      let msg = 'Não consegui abrir o pagamento agora. Tente de novo em instantes.';
+      try { const b = await error.context.json(); if (b && b.erro) msg = b.erro; } catch (e) { /* mantém a mensagem padrão */ }
+      throw new Error(msg);
+    }
+    if (!data || !data.url) throw new Error('O Mercado Pago não devolveu o link de pagamento.');
+    return data;
+  },
+  async ehAdmin() { try { return !!(await this.q(this.sb.rpc('eh_admin'))); } catch (e) { return false; } },
+  // painel do administrador: só funções admin_* (o banco confere se é admin)
+  async adm(fn, args) { return this.q(this.sb.rpc(fn, args)); },
+  async config() { return this.q(this.sb.from('config').select('*').single()); },
 
   async clientes() { return this.q(this.sb.from('clientes').select('*').order('nome').range(0, 4999)); },
   async cliente(id) { return this.q(this.sb.from('clientes').select('*').eq('id', id).maybeSingle()); },
@@ -437,7 +488,30 @@ const DemoDB = {
   async logout() { this._on = false; try { sessionStorage.removeItem('velovenda_demo_on'); } catch (e) {} },
   async perfil() { return { ...this.s.perfil }; },
   async savePerfil(patch) { Object.assign(this.s.perfil, pick(patch, COL_PERFIL)); this.save(); return { ...this.s.perfil }; },
-  async assinatura() { return { status: 'beta' }; },
+  // ?demo&assin=teste|vencido|ativa mostra as outras situações da assinatura
+  async assinatura() {
+    const modo = new URLSearchParams(location.search).get('assin') || 'convidado';
+    const d = (n) => new Date(Date.now() + n * 864e5).toISOString();
+    const base = { plano: null, lancamento: null, dias_teste: 7, comissao_pct: 10, indicado: false, afiliado: null,
+      precos: { mensal: 22.9, anual: 199.9, '2anos': 349.9 } };
+    if (modo === 'teste') return { ...base, status: 'teste', convidado: false, valido_ate: d(5), acesso_ate: d(5), tem_acesso: true };
+    if (modo === 'vencido') return { ...base, status: 'teste', convidado: false, valido_ate: d(-2), acesso_ate: d(-2), tem_acesso: false };
+    if (modo === 'ativa') return { ...base, status: 'ativa', plano: 'anual', convidado: false, valido_ate: d(200), acesso_ate: d(200), tem_acesso: true };
+    return { ...base, status: 'beta', convidado: true, valido_ate: null, acesso_ate: 'infinity', tem_acesso: true,
+      afiliado: { codigo: 'CARLOS', pix: this.s.pix || null, ativo: true } };
+  },
+  async registrarIndicacao() { return false; },
+  async indicacoes() {
+    const d = (n) => new Date(Date.now() - n * 864e5).toISOString();
+    return { indicados: [{ nome: 'Marcos', desde: d(40), situacao: 'assinante' }, { nome: 'Juliana', desde: d(3), situacao: 'teste' }, { nome: 'Rafael', desde: d(70), situacao: 'vencido' }],
+      a_receber: 19.99, recebido: 4.58 };
+  },
+  async salvarPix(pix) { this.s.pix = (pix || '').trim() || null; this.save(); },
+  async meusPagamentos() { return []; },
+  async criarPagamento() { throw new Error('Na demonstração não existe pagamento de verdade.'); },
+  async ehAdmin() { return false; },
+  async adm() { throw new Error('Painel indisponível na demonstração.'); },
+  async config() { return null; },
   _cli(id) { const c = this.s.clientes.find((x) => x.id === id); return c ? { id: c.id, nome: c.nome, telefone: c.telefone } : null; },
   async clientes() { return [...this.s.clientes].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')); },
   async cliente(id) { const c = this.s.clientes.find((x) => x.id === id); return c ? { ...c } : null; },
@@ -699,7 +773,7 @@ const tamanhoTxt = (n) => (n >= 1048576 ? (n / 1048576).toLocaleString('pt-BR', 
    ===================================================================== */
 const USE_DEMO = !(CONFIG.SUPABASE_URL && CONFIG.SUPABASE_ANON_KEY) || new URLSearchParams(location.search).has('demo');
 const DB = USE_DEMO ? DemoDB : SupaDB;
-const S = { user: null, perfil: null, assin: null, mes: mesAtual(), tk: 0, busca: '', atFiltro: 'todos', atMap: {}, fv: null, cfg: null, starting: false };
+const S = { user: null, perfil: null, assin: null, admin: false, pg: null, pgMsg: null, mes: mesAtual(), tk: 0, busca: '', atFiltro: 'todos', atMap: {}, fv: null, cfg: null, starting: false };
 let M = null; // estado do modal aberto
 
 /* ---------- ícones ---------- */
@@ -719,6 +793,8 @@ const I = {
   camera: `<svg ${SV}><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>`,
   clip: `<svg ${SV}><path d="M21 11.5 12.5 20a5 5 0 0 1-7-7L14 4.5a3.5 3.5 0 0 1 5 5L10.5 18a2 2 0 0 1-3-3L15 7.5"/></svg>`,
   pasta: `<svg ${SV}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
+  indique: `<svg ${SV}><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M12 8v13M3 12h18M12 8c-1.5-3-5-4-5-1.5S10 8 12 8zm0 0c1.5-3 5-4 5-1.5S14 8 12 8z"/></svg>`,
+  admin: `<svg ${SV}><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>`,
   google: `<svg viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`,
 };
 const ic = (n, s = 18) => I[n].replace('<svg', `<svg width="${s}" height="${s}" aria-hidden="true"`);
@@ -730,11 +806,17 @@ function toast(msg, err) {
   t.textContent = msg; t.className = err ? 'err' : ''; t.hidden = false;
   clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, err ? 5000 : 2800);
 }
-function falha(e) { console.error(e); toast('Não deu certo: ' + (e && (e.message || e.error_description) || e), true); }
+function falha(e) {
+  console.error(e);
+  const m = String(e && (e.message || e.error_description) || e);
+  if (/row-level security|permission denied/i.test(m) && !acesso().ok) { semAcesso(); return; }
+  toast('Não deu certo: ' + m, true);
+}
 function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
 
 /* ---------- início ---------- */
 async function boot() {
+  lerParametros();
   if (DB === SupaDB && !window.supabase) { $('#app').innerHTML = '<div class="login"><div class="login-box"><h2>Sem conexão</h2><p class="muted">Não consegui carregar o sistema. Confira a internet e recarregue a página.</p></div></div>'; return; }
   DB.init();
   Drive.init();
@@ -753,7 +835,10 @@ async function start() {
     S.user = u;
     S.perfil = await DB.perfil();
     try { S.assin = await DB.assinatura(); } catch (e) { S.assin = null; }
+    await registrarIndicacao();
+    S.admin = await DB.ehAdmin();
     renderShell();
+    if (S.pg) tratarRetornoPagamento();
     route();
     if (!S.perfil.onboarding_ok) openOnboarding();
   } catch (e) {
@@ -763,6 +848,7 @@ async function start() {
 
 function renderLogin() {
   const demo = DB === DemoDB;
+  let ref = null; try { ref = localStorage.getItem('vv_ref'); } catch (e) { /* sem armazenamento */ }
   $('#app').innerHTML = `
   <div class="login"><div class="login-box">
     <div class="brand"><div class="brand-mark">V</div>VeloVenda</div>
@@ -772,6 +858,7 @@ function renderLogin() {
       ? `<button class="btn btn-primary" style="min-height:48px" data-act="login">Entrar na demonstração</button>
          <p class="small muted" style="margin:0">Modo demonstração: dados fictícios, salvos só neste navegador.</p>`
       : `<button class="btn btn-google" data-act="login">${ic('google', 20)} Entrar com Google</button>
+         ${ref ? `<p class="small" style="margin:0">Convite de <b>${esc(ref)}</b>: entre com o Google e teste grátis.</p>` : ''}
          <p class="small muted" style="margin:0">Cada vendedor só enxerga os próprios dados. <a href="?demo">Ver demonstração</a></p>`}
   </div></div>`;
 }
@@ -780,6 +867,8 @@ function renderShell() {
   const p = S.perfil;
   const foto = S.user.foto ? `<img src="${esc(S.user.foto)}" alt="" referrerpolicy="no-referrer">` : esc(iniciais(p.nome));
   const nav = [['painel', 'Painel'], ['clientes', 'Clientes'], ['atendimentos', 'Atendimentos'], ['config', 'Configurações']];
+  if (S.assin && S.assin.afiliado) nav.push(['indique', 'Indique e ganhe']);
+  if (S.admin) nav.push(['admin', 'Administração']);
   $('#app').innerHTML = `
   ${DB === DemoDB ? `<div class="demo-bar">Modo demonstração — dados fictícios. <button data-act="resetDemo">Restaurar dados de exemplo</button></div>` : ''}
   <div class="layout">
@@ -790,7 +879,7 @@ function renderShell() {
       <button data-act="logout" aria-label="Sair" title="Sair">${ic('sair')}</button></div>
     </aside>
     <header class="topbar"><div class="brand"><div class="brand-mark">V</div>VeloVenda</div><a href="#/config" class="avatar" aria-label="Configurações">${foto}</a></header>
-    <main class="main" id="view"></main>
+    <div class="main-col"><div id="assin-bar" hidden></div><main class="main" id="view"></main></div>
     <nav class="bottomnav" aria-label="Menu">
       <a href="#/painel" data-nav="painel">${ic('painel', 22)}Painel</a>
       <a href="#/clientes" data-nav="clientes">${ic('clientes', 22)}Clientes</a>
@@ -806,9 +895,12 @@ function route() {
   closeModal();
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   const page = parts[0] || 'painel';
+  if (page !== 'assinatura') S.pgMsg = null;
+  renderAssinBar(page);
   $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === page || (page === 'cliente' && a.dataset.nav === 'clientes')));
   const v = $('#view');
-  const run = { painel: () => viewPainel(v), clientes: () => viewClientes(v), cliente: () => viewFicha(v, parts[1], parts[2], parts[3]), atendimentos: () => viewAtend(v), config: () => viewConfig(v) }[page];
+  const run = { painel: () => viewPainel(v), clientes: () => viewClientes(v), cliente: () => viewFicha(v, parts[1], parts[2], parts[3]), atendimentos: () => viewAtend(v), config: () => viewConfig(v),
+    assinatura: () => viewAssinatura(v), indique: () => viewIndique(v), admin: () => viewAdmin(v) }[page];
   if (!run) { location.hash = '#/painel'; return; }
   window.scrollTo(0, 0);
   Promise.resolve(run()).catch(falha);
@@ -1384,8 +1476,7 @@ function updExemplo() { const b = $('#exemplo'); if (b) b.innerHTML = exemploHtm
 async function viewConfig(el) {
   ++S.tk;
   S.cfg = { ...S.perfil };
-  const st = S.assin && S.assin.status;
-  const stTxt = { beta: 'Beta — acesso antecipado', teste: 'Período de teste', ativa: 'Ativa', atrasada: 'Pagamento atrasado', cancelada: 'Cancelada', cortesia: 'Cortesia' }[st] || '—';
+  const stTxt = situacaoTxt();
   el.innerHTML = `
   <div class="page-head"><div><h1>Configurações</h1><p>Seu perfil, suas regras de comissão e seus dados.</p></div></div>
   <section class="row" style="align-items:flex-start">
@@ -1410,7 +1501,8 @@ async function viewConfig(el) {
           ${Drive.conectado() ? '<button class="btn btn-ghost" data-act="driveDesconectar">Desconectar</button>' : `<button class="btn btn-primary" data-act="driveConectar">${ic('google', 18)}Conectar Google Drive</button>`}</div></div>` : ''}
       <div class="card"><h2>Conta</h2>
         <div class="rules"><div><span class="muted">E-mail</span><b>${esc(S.user.email || '')}</b></div><div><span class="muted">Assinatura</span><b>${esc(stTxt)}</b></div></div>
-        <div style="display:flex;flex-wrap:wrap;gap:10px">${DB === DemoDB ? '<button class="btn btn-ghost" data-act="resetDemo">Restaurar dados de exemplo</button>' : ''}<button class="btn btn-danger" data-act="logout">${ic('sair', 16)}Sair</button></div>
+        <div style="display:flex;flex-wrap:wrap;gap:10px"><a class="btn btn-ghost" href="#/assinatura">Ver assinatura</a>${S.assin && S.assin.afiliado ? `<a class="btn btn-ghost" href="#/indique">${ic('indique', 16)}Indique e ganhe</a>` : ''}${S.admin ? `<a class="btn btn-ghost" href="#/admin">${ic('admin', 16)}Administração</a>` : ''}
+          ${DB === DemoDB ? '<button class="btn btn-ghost" data-act="resetDemo">Restaurar dados de exemplo</button>' : ''}<button class="btn btn-danger" data-act="logout">${ic('sair', 16)}Sair</button></div>
       </div>
     </div>
   </section>`;
@@ -1449,6 +1541,303 @@ async function exportar(tipo) {
   const linhas = [cols.map((c) => c[0]).join(';'), ...vendas.map((v) => cols.map((c) => cel(c[1](v))).join(';'))];
   baixar(`velovenda-vendas-${dia}.csv`, '﻿' + linhas.join('\r\n'), 'text/csv;charset=utf-8');
 }
+
+/* =====================================================================
+   assinatura, indicação e painel do administrador
+   ===================================================================== */
+const NOME_PLANO = { mensal: 'mensal', anual: 'anual', '2anos': '2 anos' };
+const ESCRITA = new Set(['novoAt', 'novoAtCli', 'salvarCliente', 'delCliente', 'salvarVenda', 'delVenda', 'salvarAt', 'delAt', 'delArq', 'recalcular']);
+function tsOf(v) {
+  if (v === 'infinity') return Infinity;
+  if (v == null || v === '-infinity') return -Infinity;
+  const t = new Date(v).getTime(); return isNaN(t) ? -Infinity : t;
+}
+function dtBR(v) { const t = tsOf(v); return isFinite(t) ? new Date(t).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : ''; }
+function acesso() {
+  const a = S.assin;
+  if (!a) return { ok: true, desconhecido: true, dias: Infinity, ate: Infinity };
+  const ate = tsOf(a.acesso_ate);
+  const dias = isFinite(ate) ? Math.ceil((ate - Date.now()) / 864e5) : ate;
+  return { ok: !!a.tem_acesso, ate, dias, bloqueada: a.status === 'bloqueada' || a.status === 'cancelada', teste: a.status === 'teste', convidado: !!a.convidado };
+}
+function situacaoTxt() {
+  const x = acesso();
+  if (x.desconhecido) return '—';
+  if (x.bloqueada) return 'Suspensa';
+  if (!x.ok) return 'Vencida em ' + dtBR(S.assin.acesso_ate);
+  if (x.convidado && x.ate === Infinity) return 'Convidado do beta';
+  if (x.teste) return `Teste grátis até ${dtBR(S.assin.acesso_ate)}`;
+  return `${x.convidado && S.assin.status === 'beta' ? 'Convidado' : 'Ativa'} até ${dtBR(S.assin.acesso_ate)}`;
+}
+function semAcesso() { toast('Seu acesso venceu. Para cadastrar e editar, escolha um plano.', true); go('#/assinatura'); }
+function lerParametros() {
+  const qs = new URLSearchParams(location.search);
+  const ref = qs.get('ref');
+  if (ref && /^[A-Za-z0-9]{3,20}$/.test(ref)) { try { localStorage.setItem('vv_ref', ref.toUpperCase()); } catch (e) { /* sem armazenamento */ } }
+  const pg = qs.get('pg'); if (['ok', 'pendente', 'falhou'].includes(pg)) S.pg = pg;
+  const lixo = ['ref', 'pg', 'collection_id', 'collection_status', 'payment_id', 'status', 'external_reference', 'payment_type', 'merchant_order_id', 'preference_id', 'site_id', 'processing_mode', 'merchant_account_id'];
+  let mudou = false; lixo.forEach((k) => { if (qs.has(k)) { qs.delete(k); mudou = true; } });
+  if (mudou) { const s = qs.toString(); history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash); }
+}
+async function registrarIndicacao() {
+  let ref = null; try { ref = localStorage.getItem('vv_ref'); } catch (e) { return; }
+  if (!ref) return;
+  if (S.assin && !S.assin.convidado && !S.assin.indicado) { try { if (await DB.registrarIndicacao(ref)) S.assin.indicado = true; } catch (e) { console.warn(e); } }
+  try { localStorage.removeItem('vv_ref'); } catch (e) { /* ok */ }
+}
+function renderAssinBar(page) {
+  const el = $('#assin-bar'); if (!el) return;
+  page = page || location.hash.replace(/^#\/?/, '').split('/')[0];
+  const x = acesso(); let h = '';
+  if (!x.desconhecido && page !== 'assinatura' && page !== 'admin') {
+    if (x.bloqueada) h = '<div class="abar red"><span><b>Acesso suspenso.</b> Fale com o suporte do VeloVenda.</span></div>';
+    else if (!x.ok) h = '<div class="abar red"><span><b>Seu acesso venceu.</b> Você ainda vê e baixa seus dados; para cadastrar e editar, escolha um plano.</span><a class="btn btn-sm btn-primary" href="#/assinatura">Ver planos</a></div>';
+    else if (x.teste) h = `<div class="abar warn"><span><b>Teste grátis:</b> ${x.dias <= 1 ? 'termina hoje' : `faltam ${x.dias} dias`}.</span><a class="btn btn-sm btn-primary" href="#/assinatura">Assinar</a></div>`;
+    else if (isFinite(x.dias) && x.dias <= 7) h = `<div class="abar warn"><span><b>Sua assinatura vence ${x.dias <= 1 ? 'hoje' : `em ${x.dias} dias`}.</b> Renove para não perder o acesso.</span><a class="btn btn-sm btn-primary" href="#/assinatura">Renovar</a></div>`;
+  }
+  el.innerHTML = h; el.hidden = !h;
+}
+function tratarRetornoPagamento() {
+  const pg = S.pg; S.pg = null;
+  S.pgMsg = {
+    ok: { t: 'Pagamento recebido!', d: 'Estamos liberando seu acesso. Leva só alguns segundos.', cls: 'ok' },
+    pendente: { t: 'Pagamento em processamento', d: 'Pix costuma cair em minutos; boleto, em até 3 dias úteis. O acesso é liberado sozinho assim que o Mercado Pago aprovar.', cls: 'warn' },
+    falhou: { t: 'O pagamento não foi concluído', d: 'Nada foi cobrado. Você pode tentar de novo ou escolher outra forma de pagamento.', cls: 'red' },
+  }[pg];
+  if (location.hash !== '#/assinatura') history.replaceState(null, '', location.pathname + location.search + '#/assinatura');
+  if (pg === 'ok') aguardarLiberacao();
+}
+async function aguardarLiberacao() {
+  const antes = tsOf(S.assin && S.assin.acesso_ate);
+  for (let i = 0; i < 20; i++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    try {
+      const a = await DB.assinatura();
+      if (tsOf(a.acesso_ate) > antes) {
+        S.assin = a;
+        S.pgMsg = { t: 'Acesso liberado!', d: `Seu plano vale até ${dtBR(a.acesso_ate)}. Obrigado por assinar o VeloVenda.`, cls: 'ok' };
+        renderAssinBar(); if (location.hash.startsWith('#/assinatura')) route(); return;
+      }
+    } catch (e) { /* tenta de novo */ }
+  }
+  S.pgMsg = { t: 'Pagamento recebido', d: 'A liberação está demorando mais que o normal. Recarregue a página daqui a alguns minutos; se não liberar, fale com o suporte.', cls: 'warn' };
+  if (location.hash.startsWith('#/assinatura')) route();
+}
+
+async function viewAssinatura(el) {
+  const tk = ++S.tk;
+  const head = '<div class="page-head"><div><h1>Assinatura</h1><p>Seu plano do VeloVenda.</p></div></div>';
+  el.innerHTML = head + loadingHtml;
+  try { S.assin = await DB.assinatura(); } catch (e) { /* usa o que já tem */ }
+  let pags = []; try { pags = await DB.meusPagamentos(); } catch (e) { /* opcional */ }
+  if (tk !== S.tk) return;
+  const x = acesso(), a = S.assin || {}, p = a.precos || {}, fim = dtBR(a.acesso_ate);
+  let st;
+  if (x.desconhecido) st = ['Assinatura', 'Não consegui ler sua assinatura agora. Recarregue a página.', ''];
+  else if (x.bloqueada) st = ['Acesso suspenso', 'Fale com o suporte do VeloVenda.', 'red'];
+  else if (x.convidado && x.ate === Infinity) st = ['Convidado do beta', 'Seu acesso é gratuito. Quando o VeloVenda for lançado oficialmente, você ainda ganha 2 anos sem pagar nada.', 'ok'];
+  else if (x.ok && x.convidado && a.status === 'beta') st = ['Convidado', `Seu acesso gratuito vai até ${fim}.`, 'ok'];
+  else if (x.ok && x.teste) st = ['Teste grátis', `Termina em ${fim} (${x.dias <= 1 ? 'hoje' : `faltam ${x.dias} dias`}). Se assinar agora, o plano começa a contar quando o teste acabar.`, 'warn'];
+  else if (x.ok) st = ['Assinatura ativa', `${a.plano ? `Plano ${NOME_PLANO[a.plano] || a.plano}, ` : ''}válida até ${fim}. Se renovar antes, os dias novos são somados ao final.`, 'ok'];
+  else st = ['Acesso vencido', `Venceu em ${fim}. Seus dados continuam guardados: você pode ver e baixar tudo, mas para cadastrar e editar precisa de um plano.`, 'red'];
+  const mostra = !x.desconhecido && !x.bloqueada && !(x.convidado && x.ate === Infinity);
+  const ref = Number(p.mensal) || 0;
+  const planos = [['mensal', 'Mensal', 1, 'Pague um mês por vez, no Pix ou no cartão.'], ['anual', 'Anual', 12, 'Pix à vista ou até 12x no cartão.'], ['2anos', '2 anos', 24, 'Pix à vista ou até 12x no cartão.']];
+  el.innerHTML = head +
+    (S.pgMsg ? `<div class="card notice ${S.pgMsg.cls}"><b>${esc(S.pgMsg.t)}</b><span>${esc(S.pgMsg.d)}</span></div>` : '') +
+    `<div class="card st-card ${st[2]}"><div class="k-label">Situação</div><h2>${esc(st[0])}</h2><p class="muted" style="margin:0">${esc(st[1])}</p></div>` +
+    (mostra ? `<div class="planos">${planos.map(([id, nome, meses, sub]) => {
+      const v = Number(p[id]) || 0, eco = meses > 1 && ref ? Math.round((1 - v / (ref * meses)) * 100) : 0;
+      return `<div class="card plano${id === 'anual' ? ' dest' : ''}"><h3>${nome}</h3><div class="p-val tn">${brl(v)}</div>
+        <div class="small muted">${meses > 1 ? `equivale a ${brl(v / meses)} por mês${eco > 0 ? ` · <b class="eco">economia de ${eco}%</b>` : ''}` : 'por mês'}</div>
+        <p class="small muted" style="margin:0">${sub}</p>
+        <button class="btn ${id === 'anual' ? 'btn-primary' : 'btn-ghost'}" data-act="pagar" data-plano="${id}">Assinar ${nome.toLowerCase()}</button></div>`;
+    }).join('')}</div>
+    <p class="small muted" style="margin:0">Pagamento pelo Mercado Pago. Assim que for aprovado, o acesso é liberado sozinho.</p>` : '') +
+    (pags.length ? `<div class="card"><h2>Seus pagamentos</h2><div class="list">${pags.map((g) => `<div class="lrow"><div><b>Plano ${esc(NOME_PLANO[g.plano] || g.plano)}</b><div class="small muted">${dtBR(g.criado_em)}${g.meio ? ' · ' + esc(g.meio) : ''} · acesso até ${dtBR(g.acesso_ate)}</div></div><b class="tn">${brl(g.valor)}</b></div>`).join('')}</div></div>` : '');
+}
+
+async function viewIndique(el) {
+  const tk = ++S.tk, af = S.assin && S.assin.afiliado;
+  if (!af) { location.hash = '#/painel'; return; }
+  const pct = Number(S.assin.comissao_pct ?? 10).toLocaleString('pt-BR');
+  const head = `<div class="page-head"><div><h1>Indique e ganhe</h1><p>Você ganha ${pct}% de cada pagamento de quem entrar pelo seu link, enquanto a pessoa continuar assinando.</p></div></div>`;
+  el.innerHTML = head + loadingHtml;
+  const d = await DB.indicacoes();
+  if (tk !== S.tk) return;
+  const link = location.origin + location.pathname + '?ref=' + af.codigo;
+  const txt = `Tô usando o VeloVenda pra organizar minhas vendas, entregas e comissão, no celular e no computador. Dá pra testar grátis: ${link}`;
+  const ind = d.indicados || [], ass = ind.filter((i) => i.situacao === 'assinante').length;
+  const chip = { assinante: ['Assinante', 'c-ok'], teste: ['Testando', 'c-warn'], vencido: ['Vencido', 'c-red'] };
+  el.innerHTML = head + `
+  <section class="row">
+    <div class="card kpi"><div class="k-label">Indicados</div><div class="k-val tn">${ind.length}</div><div class="k-sub">${ass} assinando</div></div>
+    <div class="card kpi hero"><div class="k-label">A receber</div><div class="k-val tn">${brl(d.a_receber)}</div><div class="k-sub">pago via Pix</div></div>
+    <div class="card kpi"><div class="k-label">Já recebido</div><div class="k-val tn">${brl(d.recebido)}</div><div class="k-sub">desde o começo</div></div>
+  </section>
+  <section class="row" style="align-items:flex-start">
+    <div class="col" style="flex:1.2 1 380px">
+      <div class="card"><h2>Seu link</h2>
+        <input class="input" id="ref-link" readonly value="${esc(link)}" aria-label="Seu link de indicação">
+        <p class="small muted" style="margin:0">Seu código é <b>${esc(af.codigo)}</b>. Quem se cadastrar por esse link fica ligado a você.</p>
+        <div style="display:flex;flex-wrap:wrap;gap:10px"><button class="btn btn-primary" data-act="copiarRef">Copiar link</button><a class="btn btn-wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(txt)}">${ic('wa', 16)}Enviar no WhatsApp</a></div>
+      </div>
+      <div class="card"><h2>Quem você indicou</h2>
+        ${ind.length ? `<div class="list">${ind.map((i) => { const c = chip[i.situacao] || [i.situacao, '']; return `<div class="lrow"><div><b>${esc(i.nome)}</b><div class="small muted">desde ${dtBR(i.desde)}</div></div><span class="chip ${c[1]}">${c[0]}</span></div>`; }).join('')}</div>`
+          : '<p class="muted" style="margin:0">Ninguém ainda. Mande seu link para os colegas de loja!</p>'}
+      </div>
+    </div>
+    <div class="col" style="flex:1 1 300px">
+      <div class="card"><h2>Onde receber</h2>
+        <div class="field"><label for="pix">Sua chave Pix</label><input class="input" id="pix" maxlength="120" value="${esc(af.pix || '')}" placeholder="CPF, e-mail, celular ou chave aleatória"></div>
+        <div class="form-actions"><button class="btn btn-primary" data-act="salvarPix">Salvar chave</button></div>
+        <p class="small muted" style="margin:0">A comissão é paga nessa chave.</p>
+      </div>
+    </div>
+  </section>`;
+}
+
+/* ---------- painel do administrador ---------- */
+function situacaoAdm(v) {
+  const ate = tsOf(v.acesso_ate), dias = isFinite(ate) ? Math.ceil((ate - Date.now()) / 864e5) : 0;
+  if (v.status === 'bloqueada' || v.status === 'cancelada') return ['Bloqueado', 'c-red'];
+  if (ate <= Date.now()) return ['Vencido', 'c-red'];
+  if (v.status === 'teste') return [`Teste · ${dias} d`, 'c-warn'];
+  if (v.convidado && v.status === 'beta') return ['Convidado', 'c-blue'];
+  if (v.status === 'cortesia') return ['Cortesia', 'c-blue'];
+  return ['Assinante', 'c-ok'];
+}
+async function viewAdmin(el) {
+  if (!S.admin) { location.hash = '#/painel'; return; }
+  const tk = ++S.tk;
+  const head = '<div class="page-head"><div><h1>Administração</h1><p>Vendedores, assinaturas e comissões. Clientes e vendas de cada vendedor não aparecem aqui.</p></div></div>';
+  el.innerHTML = head + loadingHtml;
+  const [vend, cfg, conv, coms, pags] = await Promise.all([DB.adm('admin_vendedores'), DB.config(), DB.adm('admin_convites'), DB.adm('admin_comissoes'), DB.adm('admin_pagamentos')]);
+  if (tk !== S.tk) return;
+  S.adm = { vend, cfg, conv, coms };
+  const n = (f) => vend.filter((v) => f(situacaoAdm(v)[0])).length;
+  const receita = pags.reduce((s, g) => s + Number(g.valor), 0), aPagar = coms.reduce((s, c) => s + Number(c.a_pagar), 0);
+  const emails = new Set(vend.map((v) => (v.email || '').toLowerCase()));
+  el.innerHTML = head + `
+  <section class="row">
+    <div class="card kpi"><div class="k-label">Vendedores</div><div class="k-val tn">${vend.length}</div><div class="k-sub">${n((s) => s === 'Convidado')} convidados</div></div>
+    <div class="card kpi"><div class="k-label">Assinantes</div><div class="k-val tn">${n((s) => s === 'Assinante')}</div><div class="k-sub">${n((s) => s.startsWith('Teste'))} em teste · ${n((s) => s === 'Vencido')} vencidos</div></div>
+    <div class="card kpi hero"><div class="k-label">Recebido</div><div class="k-val tn">${brl(receita)}</div><div class="k-sub">${pags.length} pagamento${pags.length === 1 ? '' : 's'}</div></div>
+    <div class="card kpi"><div class="k-label">Comissões a pagar</div><div class="k-val tn">${brl(aPagar)}</div><div class="k-sub">${coms.filter((c) => Number(c.a_pagar) > 0).length} afiliado(s)</div></div>
+  </section>
+  <div class="card"><h2>Vendedores</h2><div class="tbl-wrap"><table class="tbl adm"><thead><tr><th>Vendedor</th><th>Loja</th><th>Situação</th><th>Acesso até</th><th>Indicado por</th><th>Pago</th><th></th></tr></thead><tbody>
+    ${vend.map((v) => { const s = situacaoAdm(v); return `<tr><td><b>${esc(v.nome || '—')}</b>${v.codigo ? ` <span class="chip c-blue">${esc(v.codigo)}</span>` : ''}<div class="small muted">${esc(v.email)}</div></td>
+      <td>${esc(v.loja || '')}</td><td><span class="chip ${s[1]}">${esc(s[0])}</span></td>
+      <td class="tn">${tsOf(v.acesso_ate) === Infinity ? 'sem prazo' : dtBR(v.acesso_ate)}</td><td>${esc(v.indicado_por_nome || '')}</td><td class="tn">${Number(v.pago_total) ? brl(v.pago_total) : ''}</td>
+      <td style="white-space:nowrap"><button class="btn btn-sm btn-ghost" data-act="admEditar" data-id="${v.id}">Editar</button> <button class="btn btn-sm btn-ghost" data-act="admPix" data-id="${v.id}">Pix recebido</button></td></tr>`; }).join('')}
+  </tbody></table></div></div>
+  <section class="row" style="align-items:flex-start">
+    <div class="col" style="flex:1.2 1 380px">
+      <div class="card"><h2>Comissões dos afiliados</h2>
+        ${coms.length ? `<div class="list">${coms.map((c) => `<div class="lrow"><div style="min-width:0"><b>${esc(c.nome || '—')}</b> <span class="chip c-blue">${esc(c.codigo)}</span>
+          <div class="small muted">${c.indicados} indicado(s) · já pago ${brl(c.pago)} · Pix: ${c.pix ? esc(c.pix) : '<i>não informado</i>'}</div></div>
+          ${Number(c.a_pagar) > 0 ? `<button class="btn btn-sm btn-primary" data-act="admPagarCom" data-id="${c.afiliado_id}">Paguei ${brl(c.a_pagar)}</button>` : '<span class="small muted">nada a pagar</span>'}</div>`).join('')}</div>` : '<p class="muted" style="margin:0">Nenhum afiliado ainda.</p>'}
+      </div>
+      <div class="card"><h2>Últimos pagamentos</h2>
+        ${pags.length ? `<div class="list">${pags.slice(0, 20).map((g) => `<div class="lrow"><div><b>${esc(g.vendedor || '')}</b><div class="small muted">${dtBR(g.criado_em)} · plano ${esc(NOME_PLANO[g.plano] || g.plano)}${g.meio ? ' · ' + esc(g.meio) : ''}</div></div><b class="tn">${brl(g.valor)}</b></div>`).join('')}</div>` : '<p class="muted" style="margin:0">Nenhum pagamento ainda.</p>'}
+      </div>
+    </div>
+    <div class="col" style="flex:1 1 320px">
+      <div class="card"><h2>Convites</h2>
+        <p class="small muted" style="margin:0">Quem entrar com um desses e-mails já vira convidado: grátis até 2 anos depois do lançamento, com link de afiliado.</p>
+        ${conv.length ? `<div class="list">${conv.map((c) => `<div class="lrow"><div style="min-width:0"><b>${esc(c.nome || c.email)}</b><div class="small muted">${esc(c.email)} · ${emails.has(c.email) ? 'já entrou' : 'ainda não entrou'}</div></div><button class="icon-btn" data-act="admDesconvidar" data-email="${esc(c.email)}" aria-label="Tirar convite">${ic('x', 16)}</button></div>`).join('')}</div>` : ''}
+        <div class="form"><div class="field"><label for="cv-nome">Nome</label><input class="input" id="cv-nome"></div><div class="field"><label for="cv-email">E-mail Google</label><input class="input" id="cv-email" type="email" inputmode="email"></div></div>
+        <div class="form-actions"><button class="btn btn-primary" data-act="admConvidar">Convidar</button></div>
+      </div>
+      <div class="card"><h2>Preços e regras</h2>
+        <div class="form">
+          <div class="field"><label for="c-lanc">Data do lançamento oficial</label><input class="input" type="date" id="c-lanc" value="${esc(cfg.lancamento || '')}"></div>
+          <div class="field"><label for="c-dias">Dias de teste grátis</label><input class="input" id="c-dias" inputmode="numeric" value="${esc(cfg.dias_teste)}"></div>
+          <div class="field"><label for="c-pm">Mensal (R$)</label><input class="input" id="c-pm" inputmode="decimal" value="${esc(moneyIn(cfg.preco_mensal))}"></div>
+          <div class="field"><label for="c-pa">Anual (R$)</label><input class="input" id="c-pa" inputmode="decimal" value="${esc(moneyIn(cfg.preco_anual))}"></div>
+          <div class="field"><label for="c-p2">2 anos (R$)</label><input class="input" id="c-p2" inputmode="decimal" value="${esc(moneyIn(cfg.preco_2anos))}"></div>
+          <div class="field"><label for="c-com">Comissão do afiliado (%)</label><input class="input" id="c-com" inputmode="decimal" value="${esc(String(cfg.comissao_pct).replace('.', ','))}"></div>
+        </div>
+        <p class="small muted" style="margin:0">Com a data de lançamento preenchida, os convidados ficam grátis até 2 anos depois dela. Deixe em branco enquanto for beta.</p>
+        <div class="form-actions"><button class="btn btn-primary" data-act="admSalvarCfg">Salvar</button></div>
+      </div>
+    </div>
+  </section>`;
+}
+function admVend(id) { return S.adm && S.adm.vend.find((v) => v.id === id); }
+function dataInput(ts) { const t = tsOf(ts); return isFinite(t) ? new Date(t).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }) : ''; }
+function admEditar(id) {
+  const v = admVend(id); if (!v) return;
+  M = { tipo: 'adm' };
+  const ops = [['teste', 'Teste grátis'], ['ativa', 'Assinante'], ['beta', 'Convidado'], ['cortesia', 'Cortesia'], ['bloqueada', 'Bloqueado']];
+  openModal(`<div class="modal-head"><h2>${esc(v.nome || v.email)}</h2><button class="icon-btn" data-act="fecharModal" aria-label="Fechar">${ic('x')}</button></div>
+    <p class="small muted" style="margin:0">${esc(v.email)}</p>
+    <div class="form">
+      <div class="field"><label for="a-st">Situação</label><select class="input" id="a-st">${ops.map(([k, t]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div class="field"><label for="a-ate">Acesso até</label><input class="input" type="date" id="a-ate" value="${esc(dataInput(v.valido_ate))}"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="a-conv" ${v.convidado ? 'checked' : ''}> Convidado (grátis até 2 anos depois do lançamento e vira afiliado)</label>
+    <p class="small muted" style="margin:0">"Acesso até" vale para teste, assinante e cortesia. Para cortesia sem prazo, deixe a data em branco e marque Convidado, ou escolha uma data longa.</p>
+    <div class="form-actions"><button class="btn btn-ghost" data-act="fecharModal">Cancelar</button><button class="btn btn-primary" data-act="admSalvar" data-id="${v.id}">Salvar</button></div>`);
+}
+function admPix(id) {
+  const v = admVend(id), c = S.adm && S.adm.cfg; if (!v || !c) return;
+  M = { tipo: 'adm' };
+  openModal(`<div class="modal-head"><h2>Pix recebido</h2><button class="icon-btn" data-act="fecharModal" aria-label="Fechar">${ic('x')}</button></div>
+    <p class="muted" style="margin:0">Use quando ${esc(primeiroNome(v.nome) || 'o vendedor')} pagar direto para você, fora do Mercado Pago. O acesso é estendido e a comissão do afiliado é lançada.</p>
+    <div class="form">
+      <div class="field"><label for="x-pl">Plano</label><select class="input" id="x-pl" data-change="admPlano">
+        <option value="mensal" data-v="${c.preco_mensal}">Mensal · ${brl(c.preco_mensal)}</option><option value="anual" data-v="${c.preco_anual}">Anual · ${brl(c.preco_anual)}</option><option value="2anos" data-v="${c.preco_2anos}">2 anos · ${brl(c.preco_2anos)}</option></select></div>
+      <div class="field"><label for="x-val">Valor recebido (R$)</label><input class="input" id="x-val" inputmode="decimal" value="${esc(moneyIn(c.preco_mensal))}"></div>
+    </div>
+    <div class="form-actions"><button class="btn btn-ghost" data-act="fecharModal">Cancelar</button><button class="btn btn-primary" data-act="admPixOk" data-id="${v.id}">Registrar</button></div>`);
+}
+const ACT_ASSIN = {
+  pagar: async (b) => {
+    const t = b.textContent; b.disabled = true; b.textContent = 'Abrindo o Mercado Pago…';
+    try { const r = await DB.criarPagamento(b.dataset.plano); location.href = r.url; }
+    catch (e) { b.disabled = false; b.textContent = t; toast(e.message, true); }
+  },
+  copiarRef: async () => {
+    const i = $('#ref-link'); if (!i) return;
+    try { await navigator.clipboard.writeText(i.value); } catch (e) { i.select(); document.execCommand('copy'); }
+    toast('Link copiado');
+  },
+  salvarPix: async () => { const v = $('#pix').value.trim(); await DB.salvarPix(v); if (S.assin && S.assin.afiliado) S.assin.afiliado.pix = v || null; toast(v ? 'Chave Pix salva' : 'Chave Pix removida'); },
+  admEditar: (b) => admEditar(b.dataset.id),
+  admPix: (b) => admPix(b.dataset.id),
+  admSalvar: async (b) => {
+    const d = $('#a-ate').value;
+    await DB.adm('admin_definir', { p_vendedor: b.dataset.id, p_status: $('#a-st').value, p_convidado: $('#a-conv').checked, p_valido_ate: d ? `${d}T23:59:59-03:00` : null });
+    closeModal(); toast('Vendedor atualizado'); route();
+  },
+  admPixOk: async (b) => {
+    const valor = parseBRL($('#x-val').value); if (!(valor > 0)) { toast('Informe o valor recebido.', true); return; }
+    await DB.adm('admin_pagamento_manual', { p_vendedor: b.dataset.id, p_plano: $('#x-pl').value, p_valor: valor });
+    closeModal(); toast('Pagamento registrado'); route();
+  },
+  admPagarCom: async (b) => {
+    const c = S.adm.coms.find((x) => x.afiliado_id === b.dataset.id); if (!c) return;
+    if (!(await confirmar('Marcar como pago?', `Confirme que você já mandou ${brl(c.a_pagar)} via Pix para ${c.nome || c.codigo}${c.pix ? ` (chave ${c.pix})` : ''}.`, 'Já paguei'))) return;
+    closeModal(); await DB.adm('admin_pagar_comissoes', { p_afiliado: c.afiliado_id }); toast('Comissão marcada como paga'); route();
+  },
+  admConvidar: async () => {
+    const email = $('#cv-email').value.trim().toLowerCase(), nome = $('#cv-nome').value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('Digite um e-mail válido.', true); return; }
+    await DB.adm('admin_convidar', { p_email: email, p_nome: nome }); toast('Convite registrado'); route();
+  },
+  admDesconvidar: async (b) => {
+    if (!(await confirmar('Tirar convite?', `${b.dataset.email} deixa de entrar como convidado. Quem já entrou continua como está.`, 'Tirar convite'))) return;
+    closeModal(); await DB.adm('admin_desconvidar', { p_email: b.dataset.email }); toast('Convite removido'); route();
+  },
+  admSalvarCfg: async () => {
+    const dias = parseInt($('#c-dias').value, 10);
+    const p = { lancamento: $('#c-lanc').value || '', dias_teste: isNaN(dias) ? null : dias, preco_mensal: parseBRL($('#c-pm').value) || null,
+      preco_anual: parseBRL($('#c-pa').value) || null, preco_2anos: parseBRL($('#c-p2').value) || null, comissao_pct: parseBRL($('#c-com').value) };
+    Object.keys(p).forEach((k) => { if (p[k] === null) delete p[k]; });
+    await DB.adm('admin_config', { p }); toast('Preços e regras salvos'); route();
+  },
+};
 
 /* =====================================================================
    modal genérico e confirmação
@@ -1521,12 +1910,14 @@ const ACT = {
   recalcular: async (b) => { b.disabled = true; try { await recalcular(); } finally { b.disabled = false; } },
   exportJson: () => exportar('json'),
   exportCsv: () => exportar('csv'),
+  ...ACT_ASSIN,
 };
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
   if (!b || b.disabled) return;
   const fn = ACT[b.dataset.act];
   if (!fn) return;
+  if (ESCRITA.has(b.dataset.act) && !acesso().ok) { semAcesso(); return; }
   if (b.tagName === 'BUTTON' || b.dataset.act !== 'modalBg') { /* ok */ }
   Promise.resolve(fn(b, e)).catch(falha);
 });
@@ -1535,9 +1926,10 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.li[data-act]')) { e.preventDefault(); e.target.click(); }
 });
 document.addEventListener('change', (e) => {
-  if (e.target.matches('input[data-upload]')) { const files = [...e.target.files]; e.target.value = ''; enviarArquivos(files); return; }
+  if (e.target.matches('input[data-upload]')) { const files = [...e.target.files]; e.target.value = ''; if (!acesso().ok) { semAcesso(); return; } enviarArquivos(files); return; }
   if (e.target.dataset.change === 'arqCat') { if (S.fv) S.fv.arqCat = e.target.value; return; }
   if (e.target.dataset.change === 'mes') { S.mes = e.target.value; route(); return; }
+  if (e.target.dataset.change === 'admPlano') { const o = e.target.selectedOptions[0]; const x = $('#x-val'); if (o && x) x.value = moneyIn(Number(o.dataset.v)); return; }
   if (e.target.tagName === 'SELECT' && e.target.dataset.f) e.target.dispatchEvent(new Event('input', { bubbles: true }));
 });
 document.addEventListener('input', (e) => {

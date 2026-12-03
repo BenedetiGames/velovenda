@@ -112,6 +112,29 @@ Mesmo com o modo real configurado, a demonstração continua acessível em `…/
 - No `index.html`, `CONFIG.GOOGLE_CLIENT_ID` com o ID do cliente OAuth (o mesmo do login).
 - O app só enxerga os arquivos e pastas que ele mesmo criou no Drive do vendedor. No banco fica só a referência (nome, categoria, ID do arquivo).
 
+## Assinatura, afiliados e painel (migração 003)
+
+Rode `sql/003_assinaturas.sql` no SQL Editor (pode rodar de novo sem estragar nada).
+
+- **Convidados:** acesso grátis sem prazo enquanto for beta. No painel, ao preencher a data de lançamento, eles ficam grátis até 2 anos depois dela. Cada convidado vira afiliado com um código (BRUNO, FABIO…).
+- **Quem chega sem convite:** teste grátis (7 dias, ajustável). Depois, escolhe um plano: mensal, anual ou 2 anos (preços na tabela `config`, editáveis no painel).
+- **Acesso vencido:** o vendedor continua vendo e baixando os próprios dados, mas não cria, altera nem apaga nada (regras do banco).
+- **Afiliados:** link `…/velovenda/?ref=CODIGO`. Quem entra por ele fica ligado ao afiliado, que ganha a % da `config` (10%) de cada pagamento aprovado. O afiliado vê indicados e valores em "Indique e ganhe" e informa a chave Pix.
+- **Painel (menu Administração, só para quem está na tabela `admins`):** vendedores, situação, validade, convites por e-mail, Pix recebido fora do Mercado Pago, comissões a pagar e preços. Clientes, atendimentos e vendas continuam visíveis só para o próprio vendedor.
+
+### Mercado Pago (Checkout Pro)
+
+Funções em `supabase/functions/`:
+- `pagamento-criar`: o app chama com o login do vendedor; o preço vem do banco; devolve o link do Mercado Pago.
+- `pagamento-webhook`: recebe o aviso do Mercado Pago, confere o pagamento na API e, se aprovado, chama `processar_pagamento` (estende o acesso e lança a comissão). O mesmo pagamento nunca é contado duas vezes.
+
+Configuração:
+1. Mercado Pago Developers → Suas integrações → Criar aplicação (Checkout Pro). Copie o **Access Token** (teste para testar, produção para valer).
+2. Supabase → Edge Functions → Secrets: `MP_ACCESS_TOKEN` = o token. Opcional: `MP_WEBHOOK_SECRET` = a assinatura secreta da seção Webhooks da aplicação.
+3. Publique as duas funções com **Verify JWT desligado** (a função `pagamento-criar` confere o login por conta própria; o webhook é chamado pelo Mercado Pago).
+4. Opcional: `APP_URL` se o endereço do app mudar (padrão `https://benedetigames.github.io/velovenda/`).
+
 ## Próxima versão (sugestão)
 
-- Painel administrativo: assinaturas, cobrança e modo manutenção.
+- Agenda de entregas no Google Agenda, com avisos ao cliente, despachante e acessórios.
+- Assinatura mensal recorrente no cartão (hoje cada mês é pago à parte).
