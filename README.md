@@ -122,14 +122,15 @@ Rode `sql/003_assinaturas.sql` no SQL Editor (pode rodar de novo sem estragar na
 - **Afiliados:** link `…/velovenda/?ref=CODIGO`. Quem entra por ele fica ligado ao afiliado, que ganha a % da `config` (10%) de cada pagamento aprovado. O afiliado vê indicados e valores em "Indique e ganhe" e informa a chave Pix.
 - **Painel (menu Administração, só para quem está na tabela `admins`):** vendedores, situação, validade, convites por e-mail, Pix recebido fora do Mercado Pago, comissões a pagar e preços. Clientes, atendimentos e vendas continuam visíveis só para o próprio vendedor.
 
-### Mercado Pago (Checkout Pro)
+### Mercado Pago (Checkout Pro, API de Orders)
 
 Funções em `supabase/functions/`:
-- `pagamento-criar`: o app chama com o login do vendedor; o preço vem do banco; devolve o link do Mercado Pago.
-- `pagamento-webhook`: recebe o aviso do Mercado Pago, confere o pagamento na API e, se aprovado, chama `processar_pagamento` (estende o acesso e lança a comissão). O mesmo pagamento nunca é contado duas vezes.
+- `pagamento-criar`: o app chama com o login do vendedor; o preço vem do banco; cria uma order (`POST /v1/orders`, tipo online) e devolve o `checkout_url`.
+- `pagamento-webhook`: recebe o aviso do Mercado Pago (evento Order), confere a order na API (`GET /v1/orders/{id}`) e, se estiver `processed`, chama `processar_pagamento` (estende o acesso e lança a comissão). A mesma order nunca é contada duas vezes.
 
 Configuração:
-1. Mercado Pago Developers → Suas integrações → Criar aplicação (Checkout Pro). Copie o **Access Token** (teste para testar, produção para valer).
+1. Mercado Pago Developers → Suas integrações → aplicação **VeloVenda** (Checkout Pro, API de Orders). Copie o **Access Token** (teste para testar, produção para valer).
+   Em **Configuração de webhooks** (teste e produção): URL `https://kmexaogtgixhvsjolzdm.supabase.co/functions/v1/pagamento-webhook`, evento **Order (Mercado Pago)**.
 2. Supabase → Edge Functions → Secrets: `MP_ACCESS_TOKEN` = o token. Opcional: `MP_WEBHOOK_SECRET` = a assinatura secreta da seção Webhooks da aplicação.
 3. Publique as duas funções com **Verify JWT desligado** (a função `pagamento-criar` confere o login por conta própria; o webhook é chamado pelo Mercado Pago).
 4. Opcional: `APP_URL` se o endereço do app mudar (padrão `https://benedetigames.github.io/velovenda/`).

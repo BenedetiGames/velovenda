@@ -1,4 +1,4 @@
-// VeloVenda · cria o pagamento no Mercado Pago (Checkout Pro) e devolve o link.
+// VeloVenda · cria o pagamento no Mercado Pago (Checkout Pro, API de Orders) e devolve o link.
 // Quem chama: o app, com o login do vendedor. O preço vem da tabela config,
 // nunca do navegador. Segredo necessário: MP_ACCESS_TOKEN.
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -19,10 +19,10 @@ function chaveServico(): string {
   return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
 }
 
-const PLANOS: Record<string, { nome: string; campo: string; parcelas: number }> = {
-  mensal: { nome: 'Plano mensal', campo: 'preco_mensal', parcelas: 1 },
-  anual: { nome: 'Plano anual', campo: 'preco_anual', parcelas: 12 },
-  '2anos': { nome: 'Plano 2 anos', campo: 'preco_2anos', parcelas: 12 },
+const PLANOS: Record<string, { nome: string; campo: string }> = {
+  mensal: { nome: 'Plano mensal', campo: 'preco_mensal' },
+  anual: { nome: 'Plano anual', campo: 'preco_anual' },
+  '2anos': { nome: 'Plano 2 anos', campo: 'preco_2anos' },
 };
 
 Deno.serve(async (req) => {
@@ -48,28 +48,28 @@ Deno.serve(async (req) => {
   const preco = Number((cfg as Record<string, unknown>)[P.campo]);
 
   const app = Deno.env.get('APP_URL') ?? 'https://benedetigames.github.io/velovenda/';
-  const pref = {
-    items: [{ id: `velovenda-${plano}`, title: `VeloVenda · ${P.nome}`, description: 'Assinatura do app VeloVenda',
-      category_id: 'services', quantity: 1, currency_id: 'BRL', unit_price: preco }],
-    payer: { email: u.user.email },
+  const valor = preco.toFixed(2);
+  // Checkout Pro pela API de Orders (a API de Preferences será descontinuada)
+  const order = {
+    type: 'online',
+    processing_mode: 'manual',
+    total_amount: valor,
     external_reference: `${u.user.id}|${plano}`,
-    metadata: { vendedor_id: u.user.id, plano },
-    back_urls: { success: `${app}?pg=ok`, pending: `${app}?pg=pendente`, failure: `${app}?pg=falhou` },
-    auto_return: 'approved',
-    notification_url: `${supaUrl}/functions/v1/pagamento-webhook`,
-    statement_descriptor: 'VELOVENDA',
-    payment_methods: { installments: P.parcelas },
+    description: `VeloVenda · ${P.nome}`,
+    items: [{ title: `VeloVenda · ${P.nome}`, unit_price: valor, quantity: 1 }],
+    config: { online: { success_url: `${app}?pg=ok`, pending_url: `${app}?pg=pendente`, failure_url: `${app}?pg=falhou`, auto_return: 'approved' } },
   };
 
-  const r = await fetch('https://api.mercadopago.com/checkout/preferences', {
+  const r = await fetch('https://api.mercadopago.com/v1/orders', {
     method: 'POST',
     headers: { Authorization: `Bearer ${mpToken}`, 'Content-Type': 'application/json', 'X-Idempotency-Key': crypto.randomUUID() },
-    body: JSON.stringify(pref),
+    body: JSON.stringify(order),
   });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok || !d.init_point) {
-    console.error('Mercado Pago recusou a preferência', r.status, JSON.stringify(d));
+  const link = d.checkout_url ?? d.config?.online?.checkout_url;
+  if (!r.ok || !link) {
+    console.error('Mercado Pago recusou a order', r.status, JSON.stringify(d));
     return json({ erro: 'O Mercado Pago não aceitou o pedido agora. Tente de novo em instantes.' }, 502);
   }
-  return json({ url: d.init_point, id: d.id });
+  return json({ url: link, id: d.id });
 });
