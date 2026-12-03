@@ -405,6 +405,14 @@ const SupaDB = {
     if (!data || !data.url) throw new Error('O Mercado Pago não devolveu o link de pagamento.');
     return data;
   },
+  // pede ao servidor para conferir a order direto no Mercado Pago (o mesmo caminho do aviso
+  // automático); só libera se estiver paga. Devolve 'ok', 'status <x>' ou outra resposta curta.
+  async conferirPagamento(orderId) {
+    if (!/^ORD[A-Za-z0-9]{10,60}$/.test(String(orderId || ''))) return 'id inválido';
+    const { data, error } = await this.sb.functions.invoke('pagamento-webhook', { body: { type: 'order', data: { id: orderId } } });
+    if (error) throw error;
+    return String(data || '');
+  },
   async ehAdmin() { try { return !!(await this.q(this.sb.rpc('eh_admin'))); } catch (e) { return false; } },
   // painel do administrador: só funções admin_* (o banco confere se é admin)
   async adm(fn, args) { return this.q(this.sb.rpc(fn, args)); },
@@ -509,6 +517,7 @@ const DemoDB = {
   async salvarPix(pix) { this.s.pix = (pix || '').trim() || null; this.save(); },
   async meusPagamentos() { return []; },
   async criarPagamento() { throw new Error('Na demonstração não existe pagamento de verdade.'); },
+  async conferirPagamento() { return 'demo'; },
   async ehAdmin() { return false; },
   async adm() { throw new Error('Painel indisponível na demonstração.'); },
   async config() { return null; },
@@ -773,7 +782,7 @@ const tamanhoTxt = (n) => (n >= 1048576 ? (n / 1048576).toLocaleString('pt-BR', 
    ===================================================================== */
 const USE_DEMO = !(CONFIG.SUPABASE_URL && CONFIG.SUPABASE_ANON_KEY) || new URLSearchParams(location.search).has('demo');
 const DB = USE_DEMO ? DemoDB : SupaDB;
-const S = { user: null, perfil: null, assin: null, admin: false, pg: null, pgMsg: null, mes: mesAtual(), tk: 0, busca: '', atFiltro: 'todos', atMap: {}, fv: null, cfg: null, starting: false };
+const S = { user: null, perfil: null, assin: null, admin: false, pg: null, pgOrder: null, pgMsg: null, mes: mesAtual(), tk: 0, busca: '', atFiltro: 'todos', atMap: {}, fv: null, cfg: null, starting: false };
 let M = null; // estado do modal aberto
 
 /* ---------- ícones ---------- */
@@ -838,7 +847,7 @@ async function start() {
     await registrarIndicacao();
     S.admin = await DB.ehAdmin();
     renderShell();
-    if (S.pg) tratarRetornoPagamento();
+    if (S.pg) tratarRetornoPagamento(); else conferirPedidoPendente();
     route();
     if (!S.perfil.onboarding_ok) openOnboarding();
   } catch (e) {
@@ -1575,7 +1584,8 @@ function lerParametros() {
   const ref = qs.get('ref');
   if (ref && /^[A-Za-z0-9]{3,20}$/.test(ref)) { try { localStorage.setItem('vv_ref', ref.toUpperCase()); } catch (e) { /* sem armazenamento */ } }
   const pg = qs.get('pg'); if (['ok', 'pendente', 'falhou'].includes(pg)) S.pg = pg;
-  const lixo = ['ref', 'pg', 'collection_id', 'collection_status', 'payment_id', 'status', 'external_reference', 'payment_type', 'merchant_order_id', 'preference_id', 'site_id', 'processing_mode', 'merchant_account_id'];
+  const oid = qs.get('order_id'); if (oid && /^ORD[A-Za-z0-9]{10,60}$/.test(oid)) S.pgOrder = oid;
+  const lixo = ['ref', 'pg', 'order_id', 'collection_id', 'collection_status', 'payment_id', 'status', 'external_reference', 'payment_type', 'merchant_order_id', 'preference_id', 'site_id', 'processing_mode', 'merchant_account_id'];
   let mudou = false; lixo.forEach((k) => { if (qs.has(k)) { qs.delete(k); mudou = true; } });
   if (mudou) { const s = qs.toString(); history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash); }
 }
@@ -1597,20 +1607,53 @@ function renderAssinBar(page) {
   }
   el.innerHTML = h; el.hidden = !h;
 }
+// a última order aberta neste aparelho (para conferir o pagamento se o aviso do Mercado Pago atrasar)
+function pedidoGuardado() {
+  try {
+    const p = JSON.parse(localStorage.getItem('vv_pedido') || 'null');
+    if (p && p.id && Date.now() - p.em < 3 * 864e5) return p.id;
+    localStorage.removeItem('vv_pedido');
+  } catch (e) { /* sem armazenamento */ }
+  return null;
+}
+function esquecerPedido() { try { localStorage.removeItem('vv_pedido'); } catch (e) { /* ok */ } }
+// pergunta ao servidor se a order foi paga; 'ok' = liberado (ou já estava)
+async function conferirPedido(id) {
+  if (!id) return false;
+  try {
+    const r = await DB.conferirPagamento(id);
+    if (r === 'ok') { esquecerPedido(); return true; }
+    if (/^status (canceled|cancelled|expired|refunded|failed)/.test(r) || /não encontrada|não é do VeloVenda|id inválido/.test(r)) esquecerPedido();
+  } catch (e) { console.warn('conferir pagamento', e); }
+  return false;
+}
+// ao abrir o app: se ficou uma order aberta, confere em silêncio
+async function conferirPedidoPendente() {
+  const id = pedidoGuardado(); if (!id) return;
+  if (await conferirPedido(id)) {
+    try { S.assin = await DB.assinatura(); } catch (e) { /* ok */ }
+    renderAssinBar(); toast('Pagamento confirmado. Acesso liberado!');
+    if (location.hash.startsWith('#/assinatura')) route();
+  }
+}
 function tratarRetornoPagamento() {
   const pg = S.pg; S.pg = null;
+  const oid = S.pgOrder || pedidoGuardado(); S.pgOrder = null;
   S.pgMsg = {
     ok: { t: 'Pagamento recebido!', d: 'Estamos liberando seu acesso. Leva só alguns segundos.', cls: 'ok' },
     pendente: { t: 'Pagamento em processamento', d: 'Pix costuma cair em minutos; boleto, em até 3 dias úteis. O acesso é liberado sozinho assim que o Mercado Pago aprovar.', cls: 'warn' },
     falhou: { t: 'O pagamento não foi concluído', d: 'Nada foi cobrado. Você pode tentar de novo ou escolher outra forma de pagamento.', cls: 'red' },
   }[pg];
   if (location.hash !== '#/assinatura') history.replaceState(null, '', location.pathname + location.search + '#/assinatura');
-  if (pg === 'ok') aguardarLiberacao();
+  if (pg === 'ok') aguardarLiberacao(oid);
+  else if (pg === 'pendente' && oid) conferirPedido(oid);
 }
-async function aguardarLiberacao() {
+async function aguardarLiberacao(oid) {
   const antes = tsOf(S.assin && S.assin.acesso_ate);
   for (let i = 0; i < 20; i++) {
-    await new Promise((r) => setTimeout(r, 3000));
+    // confere a order no Mercado Pago logo de cara e de vez em quando (não depende só do aviso)
+    if (oid && (i === 0 || i === 3 || i === 8 || i === 14)) await conferirPedido(oid);
+    else await new Promise((r) => setTimeout(r, 3000));
     try {
       const a = await DB.assinatura();
       if (tsOf(a.acesso_ate) > antes) {
@@ -1795,7 +1838,11 @@ function admPix(id) {
 const ACT_ASSIN = {
   pagar: async (b) => {
     const t = b.textContent; b.disabled = true; b.textContent = 'Abrindo o Mercado Pago…';
-    try { const r = await DB.criarPagamento(b.dataset.plano); location.href = r.url; }
+    try {
+      const r = await DB.criarPagamento(b.dataset.plano);
+      if (r.id) { try { localStorage.setItem('vv_pedido', JSON.stringify({ id: r.id, em: Date.now() })); } catch (e) { /* ok */ } }
+      location.href = r.url;
+    }
     catch (e) { b.disabled = false; b.textContent = t; toast(e.message, true); }
   },
   copiarRef: async () => {

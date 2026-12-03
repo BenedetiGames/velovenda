@@ -516,3 +516,5 @@ grant execute on function public.eh_admin(), public.tem_acesso(), public.minha_a
 revoke execute on function public.processar_pagamento(uuid, text, numeric, text, text), public.criar_afiliado(uuid),
   public.acesso_ate(uuid) from authenticated;
 grant execute on function public.processar_pagamento(uuid, text, numeric, text, text) to service_role;
+-- a função pagamento-criar lê os preços com a chave secreta (neste projeto o service_role não tem SELECT por padrão)
+grant select on public.config to service_role;

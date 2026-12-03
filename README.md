@@ -127,6 +127,7 @@ Rode `sql/003_assinaturas.sql` no SQL Editor (pode rodar de novo sem estragar na
 Funções em `supabase/functions/`:
 - `pagamento-criar`: o app chama com o login do vendedor; o preço vem do banco; cria uma order (`POST /v1/orders`, tipo online) e devolve o `checkout_url`.
 - `pagamento-webhook`: recebe o aviso do Mercado Pago (evento Order), confere a order na API (`GET /v1/orders/{id}`) e, se estiver `processed`, chama `processar_pagamento` (estende o acesso e lança a comissão). A mesma order nunca é contada duas vezes.
+- Reforço: quando o vendedor volta do checkout (`?pg=ok&order_id=…`), o app pede ao `pagamento-webhook` para conferir aquela order; e, ao abrir o app, confere a última order aberta naquele aparelho (guardada por 3 dias). Assim o acesso é liberado mesmo se o aviso do Mercado Pago atrasar ou não chegar. No ambiente de teste o Mercado Pago não mandou aviso nenhum; a API de Orders recusa `config.notification_url`, então o aviso depende da configuração no painel.
 
 Configuração:
 1. Mercado Pago Developers → Suas integrações → aplicação **VeloVenda** (Checkout Pro, API de Orders). Copie o **Access Token** (teste para testar, produção para valer).

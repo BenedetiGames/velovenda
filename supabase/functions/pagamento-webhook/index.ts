@@ -4,6 +4,8 @@
 // mesmo pagamento de novo não duplica nada (mp_payment_id é único).
 // Segredos: MP_ACCESS_TOKEN (obrigatório) e MP_WEBHOOK_SECRET (opcional,
 // confere a assinatura x-signature quando o Mercado Pago a envia).
+// O app também chama esta função quando o vendedor volta do checkout (com o
+// order_id), para não depender só do aviso: por isso responde CORS.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 function chaveServico(): string {
@@ -28,16 +30,24 @@ async function assinaturaValida(xSig: string, xReq: string | null, dataId: strin
 }
 
 const MEIO: Record<string, string> = { bank_transfer: 'pix', pix: 'pix', credit_card: 'cartao', debit_card: 'debito', ticket: 'boleto', account_money: 'saldo MP' };
-const resp = (t: string, status = 200) => new Response(t, { status });
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+const resp = (t: string, status = 200) => new Response(t, { status, headers: CORS });
 
 async function consultar(caminho: string, token: string) {
   const r = await fetch(`https://api.mercadopago.com${caminho}`, { headers: { Authorization: `Bearer ${token}` } });
-  if (r.status === 404) return { naoExiste: true };
+  // 400/404 = id que não existe nesta conta (ex.: aviso de teste com id 1): responde 200 para não ficar reenviando.
+  // Token errado (401/403) continua sendo erro, para o Mercado Pago reenviar depois.
+  if (r.status === 400 || r.status === 404) return { naoExiste: true };
   if (!r.ok) throw new Error('Mercado Pago respondeu ' + r.status);
   return { dados: await r.json() };
 }
 
 Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return resp('ok');
   const url = new URL(req.url);
   const corpo = await req.json().catch(() => ({} as Record<string, any>));
   const tipo = url.searchParams.get('type') ?? url.searchParams.get('topic') ?? corpo.type ?? corpo.topic;
@@ -55,7 +65,7 @@ Deno.serve(async (req) => {
   const token = Deno.env.get('MP_ACCESS_TOKEN');
   if (!token) return resp('sem MP_ACCESS_TOKEN', 500);
 
-  // ref = "vendedor|plano"; só segue se o Mercado Pago confirmar que foi pago
+  // ref = "vendedor_plano"; só segue se o Mercado Pago confirmar que foi pago
   let ref = '', valor = 0, meio: string | null = null, mpId = '';
   try {
     if (tipo === 'order') {
@@ -83,7 +93,7 @@ Deno.serve(async (req) => {
     return resp('erro ao consultar o Mercado Pago', 500);
   }
 
-  const [vendedor, plano] = ref.split('|');
+  const [vendedor, plano] = ref.split(/[_|]/);
   if (!/^[0-9a-f-]{36}$/i.test(vendedor ?? '') || !['mensal', 'anual', '2anos'].includes(plano) || !(valor > 0)) {
     console.warn('pagamento aprovado sem referência do VeloVenda', id, ref);
     return resp('não é do VeloVenda');

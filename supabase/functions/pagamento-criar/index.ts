@@ -54,9 +54,12 @@ Deno.serve(async (req) => {
     type: 'online',
     processing_mode: 'manual',
     total_amount: valor,
-    external_reference: `${u.user.id}|${plano}`,
+    // o Mercado Pago só aceita letras, números, - e _ aqui
+    external_reference: `${u.user.id}_${plano}`,
     description: `VeloVenda · ${P.nome}`,
     items: [{ title: `VeloVenda · ${P.nome}`, unit_price: valor, quantity: 1 }],
+    // o aviso (webhook) é configurado no painel do Mercado Pago: a API de Orders recusa
+    // config.notification_url. Como reforço, o app confere a order quando o vendedor volta.
     config: { online: { success_url: `${app}?pg=ok`, pending_url: `${app}?pg=pendente`, failure_url: `${app}?pg=falhou`, auto_return: 'approved' } },
   };
 
